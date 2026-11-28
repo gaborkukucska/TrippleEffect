@@ -8,7 +8,10 @@ v2.8: a saved code_editor edit with framework notes is not counted as a failed c
 v2.9: the context budget - what every call spent on system prompt, tool schemas and history, per agent type and state;
 v2.10: the context budget also reads OpenRouter replies and pairs replies with requests by size when several agents call
 at once; "PASS: ..." / "FAIL: ..." lines of test output are no secrets; v2.11: code such as `prev_key = None` is no secret,
-and the summary names framework files that do not compile and framework checks that failed during the run)
+and the summary names framework files that do not compile and framework checks that failed during the run; v2.12:
+credential headers in the log (a Cloudflare Access secret, a bearer key, Set-Cookie) and the .env values of keys, tokens
+and secrets are redacted in every exported log file; the summary lists the times the run was frozen - the framework's
+"Host sleep detected" warnings and every 10 minutes or more without a log entry)
 
 Run from the TrippleEffect repository root:   python3 collect.py
 Output directory: ~/Desktop/te_session_data     (change with --dest)
@@ -65,12 +68,15 @@ directly in it: on 2026-10-21 it exported Temp_Converter_CLI instead of the WiFi
 Secrets (v2.3): a value is redacted when its NAME is a key/token/secret/password (e.g. OPENROUTER_API_KEY_1,
 GITHUB_ACCESS_TOKEN, SECRET_KEY - not WORKER_WORK_STATE_MAX_TOKENS) or when the VALUE looks like one (sk-..., ghp_...,
 github_pat_..., xox?-..., AIza..., JWTs, long random strings, the password in user:password@host URLs). Check the files
-before you share them if your .env holds secrets under unusual names.
+before you share them if your .env holds secrets under unusual names. v2.12: the log files (zz_events, zz_latest_session_log,
+the scans, the payload reports, --raw) get the same care: the values of credential headers and every .env value of a key,
+token, secret, password or client id are replaced by [REDACTED: N chars] wherever they appear.
 
 The script only writes files it generates into the destination folder (earlier exports of the same
 names are replaced). It never touches your repository.
 """
 import argparse
+import datetime
 import json
 import os
 import platform
@@ -1088,6 +1094,61 @@ def redact_text_line(line: str) -> Tuple[str, int]:
     return line, count
 
 
+# v2.12: credentials in the LOG itself. 2026-11-28 the framework (before Round 5r) logged every request's headers in full:
+# each "Request Headers Sent: {...}" line held the Cloudflare Access client id and secret, and each "Response Headers
+# Received" line a "Set-Cookie: CF_Authorization=<JWT>" - and zz_latest_session_log.txt carried them into the export.
+LOG_CREDENTIAL_HEADERS = ("Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "CF-Access-Client-Id",
+                          "CF-Access-Client-Secret", "CF-Access-Jwt-Assertion", "CF-Authorization", "X-Api-Key", "Api-Key")
+LOG_HEADER_SECRET_RE = re.compile(
+    r"(?P<q>['\"])(?P<name>" + "|".join(re.escape(h) for h in LOG_CREDENTIAL_HEADERS) + r")(?P=q)(?P<sep>\s*:\s*)"
+    r"(?P<vq>['\"])(?P<value>(?:(?!(?P=vq)).)*)(?P<end>(?P=vq)|$)", re.IGNORECASE | re.MULTILINE)
+ENV_CREDENTIAL_ID_RE = re.compile(r"(?:CLIENT_ID|ACCESS_ID)$", re.IGNORECASE)
+
+
+def env_secret_values(root: Path) -> List[str]:
+    """v2.12: the literal values of the credential settings of .env (keys, tokens, secrets, passwords, client ids) - every
+    one of them is redacted wherever it appears in the exported log files. Values shorter than 8 characters are left out
+    (they would match ordinary text)."""
+    values: List[str] = []
+    try:
+        text = (root / ".env").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return values
+    for line in text.splitlines():
+        match = ENV_LINE_RE.match(line)
+        if not match or line.lstrip().startswith("#"):
+            continue
+        name = match.group("name")
+        if not (SECRET_NAME_RE.search(name) or ENV_CREDENTIAL_ID_RE.search(name)):
+            continue
+        value, _comment = split_value(match.group("rest"))
+        value = value.strip().strip("'\"")
+        if len(value) >= 8 and value not in values:
+            values.append(value)
+    return sorted(values, key=len, reverse=True)
+
+
+def redact_log_secrets(text: str, known: Optional[List[str]] = None) -> Tuple[str, int]:
+    """v2.12: (text, count) with the values of credential headers ('CF-Access-Client-Secret': '...', 'Set-Cookie': ...)
+    and every known .env credential value replaced by [REDACTED: N chars]."""
+    count = 0
+
+    def header(match: "re.Match") -> str:
+        nonlocal count
+        if match.group("value").startswith("[REDACTED"):
+            return match.group(0)
+        count += 1
+        return (f"{match.group('q')}{match.group('name')}{match.group('q')}{match.group('sep')}{match.group('vq')}"
+                f"[REDACTED: {len(match.group('value'))} chars]{match.group('end')}")
+    text = LOG_HEADER_SECRET_RE.sub(header, text)
+    for value in known or []:
+        hits = text.count(value)
+        if hits:
+            text = text.replace(value, f"[REDACTED: {len(value)} chars]")
+            count += hits
+    return text, count
+
+
 def redact_env_file(text: str) -> Tuple[str, Dict[str, str], int]:
     """(.env with secrets redacted, {name: shown value}, number of redactions). v2.5: + the keys set more than once."""
     out, values, hidden_count = [], {}, 0
@@ -1267,6 +1328,35 @@ def failed_framework_checks(entries: List[Entry]) -> List[str]:
         group = groups.setdefault(key, [0, e.stamp])
         group[0] += 1
     return [f"x{count:<4} first {first[11:]}  {clip(key, 260)}" for key, (count, first) in groups.items()]
+
+
+# v2.12: the computer slept during the run. 2026-11-28 the log was silent 15:47:42-16:13:10 and 20:19:53-22:00:10 (a 5 s
+# retry wait lasted 100 minutes) - two host sleeps that looked like a framework hang. Since Round 5r the framework logs
+# "Host sleep detected: ..." itself; for older logs every silent stretch of LOG_GAP_MINUTES or more is listed.
+LOG_GAP_MINUTES = 10.0
+HOST_SLEEP_RE = re.compile(r"^Host sleep detected\b")
+
+
+def log_gaps(entries: List[Entry], minutes: float = LOG_GAP_MINUTES) -> List[str]:
+    """v2.12: 'HH:MM:SS -> HH:MM:SS (N min silent)' for every stretch of the log without any entry for `minutes` or more,
+    and the framework's own 'Host sleep detected' warnings."""
+    found: List[str] = []
+    previous: Optional[datetime.datetime] = None
+    previous_stamp = ""
+    for e in entries:
+        if HOST_SLEEP_RE.match(e.msg):
+            found.append(f"{e.stamp[11:19]}  {clip(e.msg, 220)}")
+        if not HEADER_RE.match(e.header):
+            continue
+        try:
+            moment = datetime.datetime.strptime(e.stamp[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        if previous is not None and (moment - previous).total_seconds() >= minutes * 60:
+            found.append(f"{previous_stamp[11:19]} -> {e.stamp[11:19]}  ({(moment - previous).total_seconds() / 60:.0f} min "
+                         f"without a log entry: the computer asleep, or the process stopped)")
+        previous, previous_stamp = moment, e.stamp
+    return found
 
 
 def collect_configuration(root: Path, dest: Path, summary: List[str]) -> None:
@@ -1451,6 +1541,11 @@ def main() -> int:
                                 "zz_prompts_and_injections.txt and zz_context_budget.txt were not written.")
         except Exception as exc:  # the other files are still written
             payload_note = f"Request payload analysis failed: {type(exc).__name__}: {exc}"
+        known_secrets = env_secret_values(root)  # v2.12
+        log_secrets_hidden = 0
+        for name in list(files):
+            files[name], hidden_here = redact_log_secrets(files[name], known_secrets)
+            log_secrets_hidden += hidden_here
         for name, content in files.items():
             (dest / name).write_text(content, encoding="utf-8")
 
@@ -1462,8 +1557,17 @@ def main() -> int:
                        f"({stats['noise']:,} noise entries dropped, {stats['suppressed']:,} repeated entries counted in the footer)")
         for name in files:
             summary.append(f"Generated: {name} ({kb(len(files[name].encode('utf-8', errors='replace')))})")
+        if log_secrets_hidden:  # v2.12
+            summary.append(f"Redacted {log_secrets_hidden:,} credential value(s) in the log files (credential headers and the "
+                           ".env values of keys, tokens and secrets). A log written before Round 5r holds them in full: "
+                           "do not share the raw logs/ files.")
         if payload_note:
             summary.append(payload_note)
+        gaps = log_gaps(entries)  # v2.12
+        if gaps:
+            summary.append(f"WARNING: the run was frozen {len(gaps)} time(s) (host sleep or a stopped process) - not a "
+                           "framework hang:")
+            summary.extend("  " + line for line in gaps[:20])
         failed_checks = failed_framework_checks(entries)  # v2.11
         if failed_checks:
             summary.append(f"WARNING: framework checks FAILED during the run ({len(failed_checks)} kind(s)) - the run went on "
@@ -1478,6 +1582,7 @@ def main() -> int:
             body = raw_text
             if len(body) > half_head + half_tail:
                 body = body[:half_head] + f"\n\n... [TRUNCATED {len(body) - half_head - half_tail:,} chars] ...\n\n" + body[-half_tail:]
+            body, _hidden = redact_log_secrets(body, known_secrets)  # v2.12
             (dest / "zz_raw_log_head_tail.txt").write_text(body, encoding="utf-8")
             summary.append("Generated: zz_raw_log_head_tail.txt (--raw)")
     else:

@@ -152,7 +152,7 @@ Ready to dive in? Here's how to get your agents up and running quickly:
     ./run.sh
     ```
 
-    For long unattended runs on a laptop, keep the machine awake so a sleeping host does not freeze the agents for hours:
+    Since Round 5r `run.sh` keeps the computer awake while the framework runs (`systemd-inhibit --what=sleep:idle`, where the system allows it without a password; it says which at the start). `TE_INHIBIT_SLEEP=0 ./run.sh` allows sleep. Closing a laptop's lid can still suspend it (logind ignores this lock for the lid switch by default) - keep the lid open for long runs. Where `run.sh` cannot take the lock, start it yourself:
 
     ```bash
     systemd-inhibit --what=sleep:idle --why="TrippleEffect run" ./run.sh
@@ -179,11 +179,13 @@ Ollama has no authentication of its own: anyone who can reach a published Ollama
 
 The credentials go only to the servers in `OLLAMA_API_URLS` (`OLLAMA_AUTH_HOSTS` can narrow them further), never to an Ollama found by the network scan or to the localhost one. A server that answers 401/403 is reported in the log with what to set.
 
+**Logs written before Round 5r hold these credentials in full** (every "Request Headers Sent" line, and the `CF_Authorization` cookie of the answers). Since Round 5r the log shows them as `[REDACTED: N chars]`, and `collect.py` v2.12 redacts them in its export of older logs as well - but the raw files under `logs/` stay as they were: delete them, and rotate the service token (Zero Trust → Access → Service credentials) if such a log was shared.
+
 ### Agents still use the local Ollama although `OLLAMA_API_URLS` points to another server
 Since v2.51, Ollama URLs given in `OLLAMA_API_URLS` **replace** the default `http://localhost:11434`. If you want the agents spread over your local Ollama **and** the listed servers, set `OLLAMA_INCLUDE_LOCALHOST=true` (or list the localhost URL explicitly). A server given by host name (`https://ollama.example.com`) appears as provider `ollama-local-ollama-example-com`; the local one is `ollama-local`.
 
 ### A run seems stuck for hours
-Check whether the host went to sleep (the log stops, then watchdog ticks resume all at once). Start the run with `systemd-inhibit` as shown in the Quick Start. With Ollama started with `-np 1` (one request at a time), agents wait for each other by design - a long wait for the single slot is not a hang.
+Check whether the host went to sleep (the log stops, then watchdog ticks resume all at once). Since Round 5r the framework says so itself: a "Host sleep detected: ..." warning in the log and a 😴 message in the main chat, and `collect.py` lists every stretch of 10 minutes or more without a log entry in `zz_session_summary.txt`. `run.sh` keeps the computer awake where it can (see the Quick Start). With Ollama started with `-np 1` (one request at a time), agents wait for each other by design - a long wait for the single slot is not a hang.
 
 ### The startup log says ".env sets X 2 times with different values"
 python-dotenv uses the LAST value of a key, so a second block (for example the "Ollama Specific Overrides" copied from `.env.example`) silently overrides your own settings. The warning names both lines and the one that applies; remove or comment out the others. `collect.py` lists such keys at the end of `zz_env_redacted.txt`.
@@ -216,7 +218,8 @@ To keep this README clean and exciting, we've moved all the heavy lifting and de
 ## 🚀 Development Status
 
 * **Current Version:** 2.53
-* **Latest (Round 5q, November 2026):** a remote Ollama can be protected: the framework sends `OLLAMA_API_KEY` (as a bearer token) and/or a Cloudflare Access service token (`OLLAMA_CF_ACCESS_CLIENT_ID` / `OLLAMA_CF_ACCESS_CLIENT_SECRET`) to the servers listed in `OLLAMA_API_URLS` - and only to them - and says in the log when a server asks for credentials. See "Protecting a remote Ollama server" below.
+* **Latest (Round 5r, November 2026):** a server file in `public/`, `static/` or `client/` counts as the project's server when the project starts it (or no page loads it and it is server-side code) - such a file was invisible to the page check, and a task was refused 70 times in 3 h 45 min with a finding nothing could clear; the run check names a server that accepts the connection and never answers GET / (an `http.createServer()` without a request handler, and the function that has one but is never called); the kick-off no longer plans a server file a task names bare (`server.js`) inside `public/`; credential headers (the Cloudflare Access token of Round 5q, a bearer key, `Set-Cookie`) are masked in the log, and `collect.py` v2.12 redacts them in old logs too; `run.sh` keeps the computer awake with `systemd-inhibit` where it can, and a sleep is named in the log and the main chat (two sleeps froze a run for 2 h 6 min).
+* **Round 5q:** a remote Ollama can be protected: the framework sends `OLLAMA_API_KEY` (as a bearer token) and/or a Cloudflare Access service token (`OLLAMA_CF_ACCESS_CLIENT_ID` / `OLLAMA_CF_ACCESS_CLIENT_SECRET`) to the servers listed in `OLLAMA_API_URLS` - and only to them - and says in the log when a server asks for credentials. See "Protecting a remote Ollama server" below.
 * **Round 5p:** a Constitutional Guardian concern about GP008 (Safe Command Execution) on a message whose commands only work on the project's own files (`cat src/...`, `pytest tests/...`) is cleared by the framework, and the Guardian's prompt says that relative paths are project files (a false GP008 concern paused the whole system for 78 minutes); a new Python file that would put a folder `x/` beside `x.py` (or `x.py` beside a package `x/`) is not written, with how to do it instead (src/server/ beside src/server.py cost a run 4 hours of ImportError).
 * **Round 5o:** a command stops only the project's own processes: `pkill` / `killall` / `pgrep | xargs kill` / `kill PID` / `fuser -k` / `lsof | xargs kill` that would reach TrippleEffect itself (or any process not started in the workspace) is NOT run, and the refusal names the project's matching processes by pid (an agent's `pkill -f "python.*main"` stopped the framework); a Python file that imports its own folder as a package is started as `python -m src.main` by the run check, and a README that says `python src/main.py` for it is named.
 * **Round 5n:** the run check opens the page the way a browser does: a `200 text/html` answer with an EMPTY body (a handler that failed after the headers, e.g. Python's `wfile.write()` given a str) is named with the server's own error for that request; a `websockets` import counts as a WebSocket server only when its `serve()` is called.

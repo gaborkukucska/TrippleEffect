@@ -450,6 +450,48 @@ def root_docs_over_doubled_folders(planned_files: List[str], root_names: List[st
     return list(dict.fromkeys(planned)), notes
 
 
+# Round 5r: a server file planned in the folder of the pages. 2026-11-28 15:38 (WiFi_Multiplayer_Snake_Game) Kick-off Task 2
+# said "Create Node.js HTTP server ... in server.js", but the structure put it at public/server/server.js. A static server
+# sends the files of public/ to every browser that asks, so the server's own code was public; the page checks read
+# public/ as browser code, and Kick-off Task 5 was refused 70 times (3 h 45 min) with a finding nothing could clear.
+PAGE_FOLDER_NAMES = ("public", "static", "client")
+_SERVER_FILE_EXTENSIONS = (".js", ".mjs", ".cjs", ".ts", ".py")
+_SERVER_TASK_RE = re.compile(r"\b(?:server|backend|back-end|websocket|http)\b", re.IGNORECASE)
+
+
+def server_files_out_of_page_folders(planned_files: List[str], task_descriptions: List[str]) -> Tuple[List[str], List[str]]:
+    """
+    Round 5r: (planned files, notes). A server file a kick-off task names WITHOUT a folder - a code file whose name has
+    'server' in it (server.js, game_server.py), in a task about a server / backend / WebSocket / HTTP - that the structure
+    planned only inside a page folder (public/, static/, client/) is planned where the task put it, at the root
+    (public/server/server.js -> server.js). Browser scripts (client.js, main.js, app.js) and files a task names with a
+    folder are left where they are.
+    """
+    planned = list(planned_files)
+    notes: List[str] = []
+    try:
+        from src.utils.task_files import file_paths_in_text, strip_framework_notes
+    except Exception:
+        return planned, notes
+    for text in task_descriptions:
+        own_text = strip_framework_notes(text)
+        if not _SERVER_TASK_RE.search(own_text or ""):
+            continue
+        for name in file_paths_in_text(own_text):
+            path = PurePosixPath(name)
+            if len(path.parts) != 1 or path.suffix.lower() not in _SERVER_FILE_EXTENSIONS \
+                    or "server" not in path.stem.lower() or name in planned:
+                continue
+            same = [f for f in planned if PurePosixPath(f).name == name]
+            if len(same) != 1 or PurePosixPath(same[0]).parts[0].lower() not in PAGE_FOLDER_NAMES:
+                continue
+            planned[planned.index(same[0])] = name
+            notes.append(f"Planned file '{same[0]}' moved to '{name}': the kick-off task names the server file '{name}' "
+                         f"without a folder, and {PurePosixPath(same[0]).parts[0]}/ is the folder of the pages and browser "
+                         "scripts (a static server sends its files to every browser) - no place for the server's own code.")
+    return list(dict.fromkeys(planned)), notes
+
+
 def with_root_files(planned_files: List[str], root_names: List[str]) -> List[str]:
     """
     Round 2v: the planned files plus the root files the tasks say to create ("Create server.py ..."), unless a planned file
@@ -1134,6 +1176,8 @@ class PMKickoffWorkflow(BaseWorkflow):
                 notes += duplicate_notes
                 planned_files, doc_notes = root_docs_over_doubled_folders(planned_files, root_files_to_create)  # Round 4j
                 notes += doc_notes
+                planned_files, server_notes = server_files_out_of_page_folders(planned_files, task_descriptions)  # Round 5r
+                notes += server_notes
                 planned_files = with_root_files(planned_files, root_files_to_create)  # Round 2v
                 if test_renames:  # Round 3s
                     renamed_files: List[str] = []

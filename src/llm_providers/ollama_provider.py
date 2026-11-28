@@ -1,6 +1,6 @@
 # START OF FILE src/llm_providers/ollama_provider.py
 import aiohttp
-from src.config.ollama_auth import ollama_auth_headers
+from src.config.ollama_auth import loggable_headers, ollama_auth_headers
 import json
 import math
 import asyncio
@@ -1016,9 +1016,11 @@ class OllamaProvider(BaseLLMProvider):
                                 return 
                             
                         req_info = response.request_info
-                        logger.info(f"Request Headers Sent: {dict(req_info.headers)}")
+                        # Round 5r: credential headers (Round 5q's Cloudflare Access token, a bearer key, the answer's
+                        # Set-Cookie) are masked - they were in every 'Request Headers Sent' line of the log
+                        logger.info(f"Request Headers Sent: {loggable_headers(req_info.headers)}")
                         logger.info(f"Response Status: {response.status}, Reason: {response.reason}")
-                        logger.info(f"Response Headers Received: {dict(response.headers)}")
+                        logger.info(f"Response Headers Received: {loggable_headers(response.headers)}")
                         response_status = response.status
 
                         if response_status >= 400:

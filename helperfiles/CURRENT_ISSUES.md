@@ -1,13 +1,20 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-11-19 (v2.53, after Round 5p; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-11-28 (v2.53, after Round 5r; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +53. Three hours on a finding nothing could clear, and a server that never answers
+- **Severity:** Critical (P0) / High (security)
+- **Description:** 2026-11-28 15:36-22:01 (qwen3.5:4b, WiFi_Multiplayer_Snake_Game, remote Ollama behind Cloudflare Access): 5 of 10 tasks finished by 16:33, none after. The kick-off planned the server as `public/server/server.js`, and the page check left every file in `public/` out of the server code: Kick-off Task 5 was refused 70 times (16:29-20:15) and a PM task 9 times with "the project has no file that starts a server" while `npm start` ran that server. Behind it, the start block listened on an `http.createServer()` without a request handler, which the run check would have passed (silence counted as "nothing answered"). The provider logged every request's headers - the Cloudflare Access client id and secret of Round 5q, and the answers' `CF_Authorization` cookie - in full, and the export carried them. The laptop slept twice (2 h 6 min).
+- **Status (Round 5r):** a file in a page folder is server code when the project starts it, or when no page loads it and it is server-side code; a server that accepts and never answers is named with the handler-less `createServer()` and the uncalled function that has the handler; the kick-off plans a server file a task names bare at the root, not in `public/`; credential headers are masked in the log and `collect.py` v2.12 redacts them (and the `.env` credential values) in every exported log file; `run.sh` keeps the computer awake where `systemd-inhibit` is allowed, and a sleep is logged and told in the main chat. Details: PROJECT_PLAN.md Round 5r.
+- **Next step:** the user rotates the Cloudflare Access service token and deletes the logs written before Round 5r (they hold it in full). Watch the next run: does Task 5's kind of work finish once its server answers? A refusal repeated unchanged for hours (70 times here) is still answered only by the loop guards - consider giving the PM a summary of such a refusal after N repeats.
+- **Files:** `src/utils/product_check.py`, `src/utils/program_run_check.py`, `src/workflows/pm_kickoff_workflow.py`, `src/config/ollama_auth.py`, `src/llm_providers/ollama_provider.py`, `src/utils/host_sleep.py`, `src/main.py`, `run.sh`, `collect.py`, `static/js/handlers.js`, `tests/unit/test_round5r.py`
 
 ### +52. The remote Ollama server was open to anyone
 - **Severity:** High (security)
@@ -106,6 +113,7 @@
 - **Severity:** Low (environment)
 - **Description:** 2026-10-19: a run "stuck for hours" was a laptop that went to sleep (about 77 watchdog ticks at once after wake-up, Ollama timeouts never fired).
 - **Workaround:** `systemd-inhibit --what=sleep:idle --why="TrippleEffect run" ./run.sh` (README, Quick Start).
+- **Status (Round 5r):** 2026-11-28 two sleeps (15:47-16:09, 20:19-22:00) froze a run for 2 h 6 min. `run.sh` now takes the lock itself where the system allows it (`TE_INHIBIT_SLEEP=0` = off); the framework logs "Host sleep detected: ..." and tells the main chat (`src/utils/host_sleep.py`); `collect.py` v2.12 lists every 10+ minute silence of the log. Closing the lid can still suspend a laptop.
 
 ---
 

@@ -387,6 +387,13 @@ export const handleWebSocketMessage = (data) => {
                 displayType = 'system_confirmation';
                 targetAreaId = 'conversation-area';
                 break;
+            // --- Round 5r: the computer was asleep (the agents were frozen, no hang) ---
+            case 'host_sleep':
+                displayContent = escapeHTML(data.content || 'This computer was asleep; the agents continue.');
+                displayAgentId = 'system';
+                displayType = 'system_confirmation';
+                targetAreaId = 'conversation-area';
+                break;
 
             // --- Project Approved Confirmation (Main Chat Area) ---
              case 'project_approved':

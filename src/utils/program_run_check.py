@@ -334,10 +334,18 @@ def _dechunked(body: str) -> str:
     return "".join(data)
 
 
+# Round 5r: the probe's answer when the server ACCEPTED the connection and then sent nothing at all for
+# HTTP_PROBE_TIMEOUT_SECONDS (a Node `http.createServer()` without a request handler: the connection stays open, no answer).
+SILENT_ANSWER: Tuple[int, str, str] = (-1, "", "")
+
+
 async def _http_probe(port: int) -> Optional[Tuple[int, str, str]]:
     """(status, content type, first characters of the body) of GET http://127.0.0.1:port/, or None if nothing answered.
     Round 5i: an answer that is not HTTP at all (a raw socket server's JSON) is (0, '', its first characters) - until then it
-    was None, "nothing answered", and the run check passed a server no browser can open."""
+    was None, "nothing answered", and the run check passed a server no browser can open.
+    Round 5r: a server that accepts the connection and sends NOTHING is SILENT_ANSWER (-1, '', ''), not None: 2026-11-28
+    public/server/server.js listened on 3000 with `http.createServer()` and no request handler, the request hung, and the
+    run check said nothing. None stays for 'could not connect'."""
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), HTTP_PROBE_TIMEOUT_SECONDS)
     except (OSError, asyncio.TimeoutError):
@@ -354,7 +362,7 @@ async def _http_probe(port: int) -> Optional[Tuple[int, str, str]]:
                 chunk = await asyncio.wait_for(reader.read(4096), HTTP_PROBE_TIMEOUT_SECONDS)
             except asyncio.TimeoutError:
                 if not data:
-                    return None
+                    return SILENT_ANSWER  # Round 5r: connected, and not one byte came back
                 break  # Round 5i: what was sent before the server went quiet is its answer (a socket server keeps it open)
             except OSError:
                 if not data:
@@ -437,13 +445,85 @@ def error_excerpt(output: str, root: Any = None) -> str:
     return text.replace(prefix, "") if prefix else text
 
 
+# Round 5r: an HTTP server (not a raw socket or WebSocket-only server) - the servers whose silence for GET / is a defect
+_JS_HTTP_SERVER_RE = re.compile(r"\bcreateServer\s*\(|\bexpress\s*\(\s*\)|\bfastify\s*\(|\bnew\s+Koa\s*\(|"
+                                r"\bnew\s+(?:https?\.)?Server\s*\(")
+_PY_HTTP_SERVER_RE = re.compile(r"\b(?:Threading|Forking)?HTTPServer\s*\(|\bFlask\s*\(|\bFastAPI\s*\(|\bapp\.run\s*\(|"
+                                r"\buvicorn\.run\s*\(|\bweb\.run_app\s*\(|\bmake_server\s*\(|\bsocketio\.run\s*\(")
+_EMPTY_CREATE_SERVER_RE = re.compile(r"\b(?:https?\s*\.\s*)?createServer\s*\(\s*\)")
+_REQUEST_LISTENER_RE = re.compile(r"""\.on\s*\(\s*['"`]request['"`]""")
+_HANDLER_CREATE_SERVER_RE = re.compile(r"\bcreateServer\s*\(\s*[^)\s]")
+_JS_START_BLOCK_RE = re.compile(r"\bif\s*\(\s*require\.main\s*===?\s*module\s*\)")
+
+
+def is_http_server_source(rel: str, source: str) -> bool:
+    """Round 5r: True when the file makes an HTTP server (Node http/https/express/..., Python http.server/Flask/...)."""
+    text = str(source or "")
+    if str(rel or "").lower().endswith(".py"):
+        return bool(_PY_HTTP_SERVER_RE.search(text))
+    return bool(_JS_HTTP_SERVER_RE.search(text))
+
+
+def silent_server_cause(source: str) -> str:
+    """
+    Round 5r: why a Node server accepts a connection and never answers, read from its source (a sentence starting with a
+    space, or ''): an `http.createServer()` without a request handler and no `.on('request', ...)`; and the function
+    that does build a server WITH a handler, when the start block never calls it. 2026-11-28 public/server/server.js:
+    createServer() (line 51) answered GET / with index.html, but the `if (require.main === module)` block made its own
+    `http.createServer()` and listened on that.
+    """
+    try:
+        from src.utils.code_map import _blank_strings_and_comments, _top_level_function_bodies
+        text = str(source or "")
+        clean = _blank_strings_and_comments(text)
+        empties = [clean.count("\n", 0, m.start()) + 1 for m in _EMPTY_CREATE_SERVER_RE.finditer(clean)]
+        if not empties or _REQUEST_LISTENER_RE.search(text):
+            return ""
+        start = _JS_START_BLOCK_RE.search(clean)
+        start_line = clean.count("\n", 0, start.start()) + 1 if start else None
+        empty_line = next((line for line in empties if start_line and line >= start_line), empties[-1])
+        cause = (f" The HTTP server is made with `http.createServer()` WITHOUT a request handler (line {empty_line}) and "
+                 "nothing adds one with `server.on('request', ...)`: Node accepts the connection and never answers it "
+                 "(a WebSocket server attached to it answers only WebSocket upgrades, not GET /).")
+        bodies = _top_level_function_bodies(text)
+        handlers = sorted(((line, name) for name, (line, body) in bodies.items() if _HANDLER_CREATE_SERVER_RE.search(body)))
+        if handlers:
+            line, name = handlers[0]
+            start_text = clean[start.start():] if start else ""
+            if not re.search(r"(?<![\w.$])" + re.escape(name) + r"\s*\(", start_text):
+                cause += (f" `{name}()` (line {line}) DOES make a server with a request handler"
+                          + (f", but the start block (line {start_line}) never calls it" if start_line else
+                             ", but nothing that starts the program calls it")
+                          + f": make the start block listen on the server `{name}()` creates instead of a new "
+                          "`http.createServer()`.")
+        return cause
+    except Exception as err:
+        logger.debug(f"silent_server_cause failed: {err}")
+        return ""
+
+
 def _page_problem(probe: Optional[Tuple[int, str, str]], port: Optional[int], pages: List[str], output: str = "",
-                  root: Any = None) -> Optional[str]:
+                  root: Any = None, entry: Optional[str] = None) -> Optional[str]:
     """The problem of a server's answer to GET / in a project with pages (None for a page, or when nothing answered).
-    'output' is what the server printed while it ran (its error for the request, if it had one)."""
+    'output' is what the server printed while it ran (its error for the request, if it had one).
+    Round 5r: 'entry' is the file the program starts; an HTTP server in it that accepts the connection and sends nothing
+    (SILENT_ANSWER) is named - for any other server (a raw socket or WebSocket-only server, an unknown entry) silence is
+    'nothing answered', as before."""
     if probe is None:
         return None
     status, content_type, body = probe
+    if status == SILENT_ANSWER[0]:
+        source = _read(Path(root) / entry) if (root and entry) else ""
+        if not source or not is_http_server_source(entry, source):
+            return None
+        cause = silent_server_cause(source) if not str(entry).lower().endswith(".py") else ""
+        return (f"the server runs, but http://localhost:{port}/ never answers: it accepts the connection and sends NOTHING "
+                f"for {HTTP_PROBE_TIMEOUT_SECONDS:g} s, so a player who opens the address waits on a page that never loads "
+                f"({', '.join(pages[:2])}).{cause}"
+                + ("" if cause else " Every request needs an answer: the server that listens must send the page for GET / "
+                   "(and the .js / .css files it loads) with `res.end(...)` / a response.")
+                + f" Check it with `curl -s -m 3 http://localhost:{port}/` after starting the server with command_executor "
+                "(' &' at the end).")
     if status == 200 and "html" in content_type.lower() and not body.strip():
         # Round 5n: 2026-11-19 19:50 server.py sent "200 text/html" and then `self.wfile.write(f.read())` raised TypeError
         # (a str, not bytes): the browser got an empty page, and the run check said "sends the page for GET /"
@@ -820,7 +900,7 @@ async def program_run_problem(workspace: Any, agent_id: str = "framework") -> Op
             busy_port = _port_from_output(output) or port
             if pages and busy_port and port_owner_in_workspace(busy_port, root):
                 logger.info(f"program_run_check: the project's own server runs on port {busy_port}; checking its page.")
-                return _page_problem(await _http_probe(busy_port), busy_port, pages)
+                return _page_problem(await _http_probe(busy_port), busy_port, pages, root=root, entry=entry)
             logger.info(f"program_run_check: `{command}` found its port in use (another copy runs?); not judged.")
             return None
         if result.status == "completed" and (result.returncode == 127 or _MISSING_TOOL_RE.search(output)):
@@ -865,7 +945,7 @@ async def program_run_problem(workspace: Any, agent_id: str = "framework") -> Op
             if silent:
                 return silent
         if pages:
-            return _page_problem(probe, port, pages, output, root)
+            return _page_problem(probe, port, pages, output, root, entry)
         return None
     except Exception as err:
         logger.warning(f"program_run_check: the check failed ({err}); not blocking.")

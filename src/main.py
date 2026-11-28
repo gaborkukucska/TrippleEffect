@@ -160,11 +160,22 @@ async def lifespan(app: FastAPI):
         # Depending on severity, might want to prevent app from starting fully
         # raise SystemExit("Failed to initialize critical bootstrap agents.") from e
 
+    # Round 5r: a suspended computer is named in the log and the main chat (2026-11-28: two sleeps, 2 h 6 min, looked
+    # like a hang)
+    sleep_watch_task = None
+    try:
+        from src.utils.host_sleep import watch_host_sleep
+        sleep_watch_task = asyncio.create_task(watch_host_sleep(agent_manager_instance))
+    except Exception as e:
+        logger.warning(f"Lifespan: host sleep watcher not started: {e}")
+
     logger.info("Application startup complete. Ready to accept requests.")
     yield # Application runs here
 
     # --- Shutdown Logic ---
     logger.info("Application shutdown sequence initiated...")
+    if sleep_watch_task is not None:
+        sleep_watch_task.cancel()
     # 1. Cleanup Agent Manager (saves metrics, quarantine, ends DB session)
     if app.state.agent_manager:
         try:

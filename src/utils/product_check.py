@@ -436,18 +436,64 @@ def host_port_problems(rel: str, page: str, source: str) -> List[str]:
     return problems
 
 
+# Round 5r: the folders a project's pages and browser scripts live in. Their files are browser code - unless the project
+# STARTS one of them, or one is server-side code that no page loads (see counts_as_server_file).
+PAGE_FOLDERS = ("public", "static", "client")
+_NODE_SERVER_MODULE_RE = re.compile(
+    r"""\brequire\s*\(\s*['"](?:node:)?(?:http|https|http2|net|ws|express|socket\.io|fastify|koa)['"]\s*\)|"""
+    r"""\bfrom\s+['"](?:node:)?(?:http|https|http2|net|ws|express|socket\.io|fastify|koa)['"]""")
+
+
+def page_loaded_files(root: Path, pages: List[str]) -> set:
+    """Round 5r: the local script files the pages load with <script src> (plain or module)."""
+    loaded = set()
+    for page in pages[:20]:
+        for script, _module in _page_scripts(root, page, _read(root / page)):
+            loaded.add(script)
+    return loaded
+
+
+def counts_as_server_file(rel: str, source: str, entry_file: Optional[str], browser_files: set) -> bool:
+    """
+    Round 5r: True when a non-test code file is to be read as SERVER code by page_server_problems. A file in a page
+    folder (public/, static/, client/) counts when it is the file the project starts (server_entry), or when no page
+    loads it and it is server-side code (Python, or JavaScript that loads http / net / ws / express / ...). Every other
+    file counts as before (its server code decides).
+    2026-11-28 16:29-20:15 (WiFi_Multiplayer_Snake_Game): the kick-off planned the server as public/server/server.js and
+    `npm start` ran it, but every file under public/ was left out here, so Kick-off Task 5 was refused 70 times (and a PM
+    task 9 times) with "NO server file of the project sends this page - the project has no file that starts a server": a
+    finding no change could clear. PM1's answer, a second server public/main.js, was invisible for the same reason.
+    """
+    if _is_test(rel):
+        return False
+    parts = PurePosixPath(rel).parts
+    if not parts or parts[0] not in PAGE_FOLDERS:
+        return True
+    if rel in browser_files:
+        return False  # a script a page loads runs in the browser - also when the start-file guess picked it
+    if entry_file and rel == entry_file:
+        return True
+    return rel.endswith(_PY) or bool(_NODE_SERVER_MODULE_RE.search(source or ""))
+
+
 def page_server_problems(workspace: Any) -> List[str]:
     """A page that asks a server for something (fetch('/...'), a WebSocket) while no server of the project sends that
     page, and the request paths that no server file answers."""
     problems: List[str] = []
     try:
-        from src.utils.program_run_check import html_pages
+        from src.utils.program_run_check import html_pages, server_entry
         root = Path(workspace).resolve()
         pages = html_pages(root)
         if not pages:
             return problems
-        server_files = {rel: _read(root / rel) for rel in _files(root, _JS + _PY)
-                        if not _is_test(rel) and PurePosixPath(rel).parts[0] not in ("public", "static", "client")}
+        entry = server_entry(root)  # Round 5r: the file the project starts is its server, wherever it lies
+        entry_file = entry[1] if entry else None
+        browser_files = page_loaded_files(root, pages)
+        server_files = {}
+        for rel in _files(root, _JS + _PY):
+            source = _read(root / rel)
+            if counts_as_server_file(rel, source, entry_file, browser_files):
+                server_files[rel] = source
         servers = {rel: text for rel, text in server_files.items() if _server_code(rel, text)}
         for page in pages[:5]:
             text = _read(root / page) + "\n" + "\n".join(_read(root / rel) for rel, _m in _page_scripts(root, page, _read(root / page)))
