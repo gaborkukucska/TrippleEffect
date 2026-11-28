@@ -130,7 +130,7 @@ Ready to dive in? Here's how to get your agents up and running quickly:
 1. **Clone the repository:**
 
     ```bash
-    git clone https://github.com/gaborkukucska/TrippleEffect.git
+    git clone https://github.com/DeveLooped-INC/TrippleEffect.git
     cd TrippleEffect
     ```
 
