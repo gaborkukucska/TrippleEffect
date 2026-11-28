@@ -2,7 +2,7 @@
 """
 Round 4h: the run of 2026-10-30 03:27-07:50 (qwen3.5:4b-q4_K_M, WiFi_Snake_Game: Python / Flask).
 
-* From 04:00:09 every request to https://oli.gaborkukucska.com answered "Status 530" (Cloudflare: the server behind it is
+* From 04:00:09 every request to https://ollama.example.com answered "Status 530" (Cloudflare: the server behind it is
   unreachable). W3's failover found nothing else and the framework retried 43 times until 07:50; the user only had a status
   line in the internal-comms panel, and the run looked stuck.
 * 03:42:04 PM1 tried to swap the tasks of W1 and W2; the busy-worker refusal said "leave this task unassigned ... or create
@@ -24,7 +24,7 @@ import pytest
 import src.agents  # noqa: F401 - resolves pre-existing circular import order
 
 PROJECT, SESSION = "WiFi_Snake_Game", "startup_1793302038"
-PROVIDER = "ollama-local-oli-gaborkukucska-com"
+PROVIDER = "ollama-local-ollama-example-com"
 ERROR_530 = (f"[{PROVIDER} Error] [Ollama Error]: Max retries. Last: Status 530 - <!DOCTYPE html>")
 HAVE_TW = shutil.which("task") is not None
 try:
@@ -57,7 +57,7 @@ class Manager:
 
 def _worker(agent_id="W3"):
     return types.SimpleNamespace(agent_id=agent_id, provider_name=PROVIDER,
-                                 llm_provider=types.SimpleNamespace(base_url="https://oli.gaborkukucska.com"))
+                                 llm_provider=types.SimpleNamespace(base_url="https://ollama.example.com"))
 
 
 # ======================================================================================== 1. the model server is down
@@ -74,7 +74,7 @@ def test_the_user_is_told_once_when_the_model_server_stays_down_and_when_it_is_b
         assert not run(provider_outage.note_provider_outage(manager, w3, ERROR_530, now=start + 450))      # once
     assert manager.sent == [{
         "type": "provider_outage", "agent_id": "system", "provider": PROVIDER,
-        "content": "⚠️ The model server https://oli.gaborkukucska.com has not answered since 20:00: Cloudflare cannot reach the "
+        "content": "⚠️ The model server https://ollama.example.com has not answered since 20:00: Cloudflare cannot reach the "
                    "server behind it (HTTP 530: the server or its tunnel is not running). No other model server is available, "
                    "so the agents' work is paused (W3 waiting). They retry every few minutes and continue by themselves when "
                    "the server answers again - nothing in the project is lost. If the server is yours, check that it (and its "
@@ -84,7 +84,7 @@ def test_the_user_is_told_once_when_the_model_server_stays_down_and_when_it_is_b
         assert not run(provider_outage.note_provider_answered(manager, w3, now=start + 13900))
     assert manager.sent[-1] == {
         "type": "provider_recovered", "agent_id": "system", "provider": PROVIDER,
-        "content": "✅ The model server https://oli.gaborkukucska.com answers again (it was unreachable from 20:00 for 3 h 50 "
+        "content": "✅ The model server https://ollama.example.com answers again (it was unreachable from 20:00 for 3 h 50 "
                    "min). The agents continue their work."}
     # a short blip: nobody is told
     blip = Manager()
@@ -92,7 +92,7 @@ def test_the_user_is_told_once_when_the_model_server_stays_down_and_when_it_is_b
         run(provider_outage.note_provider_outage(blip, w3, ERROR_530, now=start))
         assert not run(provider_outage.note_provider_answered(blip, w3, now=start + 40))
     assert blip.sent == []
-    assert provider_outage.error_meaning("Cannot connect to host oli.gaborkukucska.com:443") == \
+    assert provider_outage.error_meaning("Cannot connect to host ollama.example.com:443") == \
         "no connection to it can be made"
 
 

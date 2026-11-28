@@ -2,7 +2,7 @@
 """
 Round 4h: the USER is told, in the main chat, when the model server stays unreachable - and again when it answers.
 
-2026-10-30 04:00:09-07:50 (WiFi_Snake_Game) every request to https://oli.gaborkukucska.com answered "Status 530" (the
+2026-10-30 04:00:09-07:50 (WiFi_Snake_Game) every request to https://ollama.example.com answered "Status 530" (the
 Cloudflare page "origin is unreachable": the server behind the tunnel was down). W3's failover found nothing else, and the
 framework retried 43 times for 3 h 50 min. The only trace was an agent status line "All providers down. Auto-retry 43 in
 300s..." in the internal-comms panel - the run looked stuck, and the user could not tell that the work was waiting for the
@@ -49,7 +49,7 @@ def _outages(manager: Any) -> Dict[str, Dict[str, Any]]:
 
 
 def provider_of(agent: Any) -> str:
-    """The provider an agent uses ('ollama-local-oli-gaborkukucska-com'), '' if unknown."""
+    """The provider an agent uses ('ollama-local-ollama-example-com'), '' if unknown."""
     return str(getattr(agent, "provider_name", "") or "").strip()
 
 

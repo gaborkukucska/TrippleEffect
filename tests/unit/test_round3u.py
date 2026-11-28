@@ -139,7 +139,7 @@ class TestFailoverAfterAGatewayError:
         self.fh = failover_handler
         failover_handler._models_without_tool_support.clear()
         self.agent = types.SimpleNamespace(
-            agent_id="W2", agent_type="worker", provider_name="ollama-local-oli-gaborkukucska-com",
+            agent_id="W2", agent_type="worker", provider_name="ollama-local-ollama-example-com",
             model="qwen3.5:4b-q4_K_M", agent_config={"config": {}}, _failover_state={}, set_status=MagicMock())
         tracker = MagicMock()
         tracker.get_metrics.return_value = None
@@ -149,9 +149,9 @@ class TestFailoverAfterAGatewayError:
                         patch.object(failover_handler, "_try_switch_agent", new_callable=AsyncMock)]
         self.registry, self.health, self.switch = (p.start() for p in self.patches)
         model = lambda mid, size: {"id": mid, "num_parameters": size, "provider": "x"}  # noqa: E731
-        self.registry.get_available_models_dict.return_value = {"ollama-local-oli-gaborkukucska-com": [
+        self.registry.get_available_models_dict.return_value = {"ollama-local-ollama-example-com": [
             model("qwen3.5:4b-q4_K_M", 4e9), model("qwen3.5:9b-q4_K_M", 9e9), model("gemma4:12b", 12e9)]}
-        self.registry.get_reachable_provider_url.side_effect = lambda provider: "https://oli.gaborkukucska.com"
+        self.registry.get_reachable_provider_url.side_effect = lambda provider: "https://ollama.example.com"
         self.registry.get_model_info.return_value = None
         self.health.return_value = True   # 20:21:16 the health check of the server still passed
         self.switch.return_value = True
@@ -182,7 +182,7 @@ class TestFailoverAfterAGatewayError:
         with quiet():
             run(self.fh.handle_agent_model_failover(self.manager, "W2",
                                                     response_error(500, '{"error":"model requires more system memory"}')))
-        assert self.tried() and self.tried()[0][0] == "ollama-local-oli-gaborkukucska-com"
+        assert self.tried() and self.tried()[0][0] == "ollama-local-ollama-example-com"
 
 
 def test_a_successful_cycle_resets_the_outage_backoff():

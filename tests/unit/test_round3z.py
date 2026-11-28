@@ -20,7 +20,7 @@ import pytest
 
 import src.agents  # noqa: F401 - resolves pre-existing circular import order
 
-SERVER = "ollama-local-oli-gaborkukucska-com"
+SERVER = "ollama-local-ollama-example-com"
 PROJECT, SESSION = "WiFi_Snake_Game", "startup_1793084277"
 HAVE_TW = shutil.which("task") is not None
 try:
@@ -88,7 +88,7 @@ class TestFailover:
         model = lambda mid, size: {"id": mid, "num_parameters": size, "provider": "x"}  # noqa: E731
         self.registry.get_available_models_dict.return_value = {SERVER: [
             model("qwen3.5:4b-q4_K_M", 4e9), model("gemma4:12b", 12e9)]}
-        self.registry.get_reachable_provider_url.side_effect = lambda provider: "https://oli.gaborkukucska.com"
+        self.registry.get_reachable_provider_url.side_effect = lambda provider: "https://ollama.example.com"
         self.registry.get_model_info.return_value = None
         self.health.return_value = True
 

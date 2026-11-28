@@ -4,6 +4,7 @@ import logging
 import re
 from typing import Dict, List, Optional, Set, Tuple, TYPE_CHECKING, Any
 import aiohttp
+from src.config.ollama_auth import auth_failure_hint, ollama_auth_headers
 import json
 import copy # Import copy for deepcopy in getters
 import ipaddress # For naming discovered providers
@@ -23,7 +24,7 @@ DEFAULT_VLLM_PORT = 8000
 DEFAULT_LITELLM_PORT = 4000 # Adjust if your LiteLLM default is different
 
 # --- Explicit Ollama URLs (Round 2l) -------------------------------------------------------------------------------------
-# 2026-10-20 13:08: the user set OLLAMA_API_URLS="https://oli.gaborkukucska.com" to run on a bigger machine, but the default
+# 2026-10-20 13:08: the user set OLLAMA_API_URLS="https://ollama.example.com" to run on a bigger machine, but the default
 # localhost:11434 was still checked and registered as 'ollama-local', and agents were spread round-robin over both
 # (Admin AI and PM1 on the slow local machine). Explicit Ollama URLs now REPLACE the default localhost Ollama, unless
 # OLLAMA_INCLUDE_LOCALHOST=true (or a localhost URL is listed explicitly).
@@ -245,7 +246,7 @@ class ModelRegistry:
         ip_suffix = "unknown-host" # Default
         host = "unknown"
         try:
-            # Round 2l: a host name (https://oli.gaborkukucska.com) gives 'ollama-local-oli-gaborkukucska-com'
+            # Round 2l: a host name (https://ollama.example.com) gives 'ollama-local-ollama-example-com'
             host = url_host_port(base_url)[0] or "unknown"
             ip_suffix = provider_suffix_for_host(host)
         except Exception as e: logger.warning(f"Could not parse the host in base_url {base_url} for naming: {e}")
@@ -253,8 +254,12 @@ class ModelRegistry:
         # 1. Try Ollama check first (/api/tags)
         ollama_check_url = f"{base_url}/api/tags"
         try:
-            async with aiohttp.ClientSession() as session:
+            # Round 5q: a protected remote server gets its credentials (only servers listed in OLLAMA_API_URLS).
+            async with aiohttp.ClientSession(headers=ollama_auth_headers(base_url)) as session:
                 async with session.get(ollama_check_url, timeout=aiohttp.ClientTimeout(total=5)) as response:
+                    auth_hint = auth_failure_hint(response.status, base_url)
+                    if auth_hint:
+                        logger.warning(f"Ollama endpoint: {auth_hint}")
                     if response.status == 200:
                         data = await response.json(content_type=None) # Ollama might not set content_type correctly
                         raw_models_data = data.get("models", [])

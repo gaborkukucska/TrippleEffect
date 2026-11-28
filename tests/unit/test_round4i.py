@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import src.agents  # noqa: F401 - resolves pre-existing circular import order
 
-PROVIDER = "ollama-local-oli-gaborkukucska-com"
+PROVIDER = "ollama-local-ollama-example-com"
 XML_EOF = "[Ollama Error]: XML syntax error on line 12: unexpected EOF"
 
 
@@ -87,7 +87,7 @@ class TestFailoverToAModelOfItsSize:
         self.registry.get_available_models_dict.return_value = {PROVIDER: [
             model("qwen3.5:4b-q4_K_M", 4.66e9), model("qwen3.5:9b-q8_0", 9.65e9), model("qwen3.5:27b-q4_K_M", 27.8e9),
             model("gpt-oss:20b", 20.9e9)]}
-        self.registry.get_reachable_provider_url.side_effect = lambda provider: "https://oli.gaborkukucska.com"
+        self.registry.get_reachable_provider_url.side_effect = lambda provider: "https://ollama.example.com"
         self.registry.get_model_info.return_value = None
         self.health.return_value = True
         self.switch.return_value = True

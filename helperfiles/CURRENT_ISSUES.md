@@ -9,6 +9,13 @@
 
 ## Active Issues (October 2026)
 
+### +52. The remote Ollama server was open to anyone
+- **Severity:** High (security)
+- **Description:** 2026-11-28: the Ollama server used for the runs is published through a Cloudflare tunnel with no protection, and its host name was in the code, tests and docs (and so in the public mirror). Ollama has no authentication; anyone with the address could use the GPU.
+- **Status (Round 5q):** the host name is replaced by `ollama.example.com` everywhere in the tree; the framework can send a bearer token (`OLLAMA_API_KEY`) or a Cloudflare Access service token (`OLLAMA_CF_ACCESS_CLIENT_ID` / `_SECRET`) to the listed servers (`src/config/ollama_auth.py`). Protecting the server itself (Cloudflare Access or a proxy) is done outside the framework - README "Protecting a remote Ollama server".
+- **Next step:** the user protects the server and sets the credentials; the host name is still in the git history of the development repository (from Round 2l) and in the public mirror's snapshot v2.52.
+- **Files:** `src/config/ollama_auth.py`, `src/llm_providers/ollama_provider.py`, `src/config/model_registry.py`, `src/agents/failover_handler.py`, `.env.example`, `tests/unit/test_round5q.py`
+
 ### +51. Ten hours on the wrong file: a browser script that keeps every Node test running
 - **Severity:** Critical (P0)
 - **Description:** 2026-11-16 21:02 - 2026-11-17 07:39 (qwen3.5:4b, WiFi_Snake_Multiplayer_Game, 3,263 model calls): Task 6 (tests) and Task 8 (verification) never finished. `tests/snake/snake.test.js` (W2) loads `public/client.js`, the page's script, which runs `initClient()` when loaded - a WebSocket that reconnects with a setTimeout whose id is never kept - so every `npm test` (64 timeouts) and every finish of Task 6 (17 refusals) hung. The hint blamed "a server that starts listening when its file is loaded", the test's `afterEach(() => stopGame())` counted as a stop for every timer, and W1 rewrote its own `src/server.js` for five hours. Before that, Task 3 was refused 44 times (5 h 10 min) for that test file, which W2 had written for its other task (Task 6, then moved to W1). `replace_function` nested the whole suite into itself four times (`function="describe('...'"`, 99 KB file) and refused `function='module.exports'` 16 times; `src/server.js` ended up with five export blocks; `public/client.js` set `module.exports` unguarded (a browser error).

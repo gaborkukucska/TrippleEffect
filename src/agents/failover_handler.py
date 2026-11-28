@@ -5,6 +5,7 @@ import logging
 import time
 import openai # Import openai exceptions
 import aiohttp # Import aiohttp exceptions for provider-level check
+from src.config.ollama_auth import ollama_auth_headers  # Round 5q
 import random # For selecting alternates if no performance data
 
 # --- NEW: Import status and error constants ---
@@ -135,7 +136,8 @@ async def _check_provider_health(base_url: str, timeout: int = 3) -> bool:
     check_url = base_url.rstrip('/') + "/" # Check root path
     logger.debug(f"Performing health check on: {check_url}")
     try:
-        async with aiohttp.ClientSession() as session:
+        # Round 5q: a protected remote Ollama gets its credentials (only servers listed in OLLAMA_API_URLS).
+        async with aiohttp.ClientSession(headers=ollama_auth_headers(base_url)) as session:
             # Use a HEAD request for efficiency, fallback to GET if needed
             async with session.head(check_url, timeout=aiohttp.ClientTimeout(total=timeout), allow_redirects=False) as response:
                 # Consider any 2xx or 3xx status as reachable for basic check

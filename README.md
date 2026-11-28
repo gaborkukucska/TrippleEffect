@@ -172,6 +172,13 @@ Ready to dive in? Here's how to get your agents up and running quickly:
 
 ## 🛠️ Troubleshooting
 
+### Protecting a remote Ollama server
+Ollama has no authentication of its own: anyone who can reach a published Ollama server can run models on it. Never publish one without a front end that checks credentials, and give the framework those credentials in `.env`:
+* **Cloudflare tunnel:** add a Cloudflare Access application for the host name with a *Service Auth* policy and create a service token (Zero Trust → Access → Service credentials). Set `OLLAMA_CF_ACCESS_CLIENT_ID` and `OLLAMA_CF_ACCESS_CLIENT_SECRET`.
+* **Reverse proxy (Caddy, nginx):** have it require `Authorization: Bearer <token>` and set `OLLAMA_API_KEY=<token>`.
+
+The credentials go only to the servers in `OLLAMA_API_URLS` (`OLLAMA_AUTH_HOSTS` can narrow them further), never to an Ollama found by the network scan or to the localhost one. A server that answers 401/403 is reported in the log with what to set.
+
 ### Agents still use the local Ollama although `OLLAMA_API_URLS` points to another server
 Since v2.51, Ollama URLs given in `OLLAMA_API_URLS` **replace** the default `http://localhost:11434`. If you want the agents spread over your local Ollama **and** the listed servers, set `OLLAMA_INCLUDE_LOCALHOST=true` (or list the localhost URL explicitly). A server given by host name (`https://ollama.example.com`) appears as provider `ollama-local-ollama-example-com`; the local one is `ollama-local`.
 
@@ -209,7 +216,8 @@ To keep this README clean and exciting, we've moved all the heavy lifting and de
 ## 🚀 Development Status
 
 * **Current Version:** 2.53
-* **Latest (Round 5p, November 2026):** a Constitutional Guardian concern about GP008 (Safe Command Execution) on a message whose commands only work on the project's own files (`cat src/...`, `pytest tests/...`) is cleared by the framework, and the Guardian's prompt says that relative paths are project files (a false GP008 concern paused the whole system for 78 minutes); a new Python file that would put a folder `x/` beside `x.py` (or `x.py` beside a package `x/`) is not written, with how to do it instead (src/server/ beside src/server.py cost a run 4 hours of ImportError).
+* **Latest (Round 5q, November 2026):** a remote Ollama can be protected: the framework sends `OLLAMA_API_KEY` (as a bearer token) and/or a Cloudflare Access service token (`OLLAMA_CF_ACCESS_CLIENT_ID` / `OLLAMA_CF_ACCESS_CLIENT_SECRET`) to the servers listed in `OLLAMA_API_URLS` - and only to them - and says in the log when a server asks for credentials. See "Protecting a remote Ollama server" below.
+* **Round 5p:** a Constitutional Guardian concern about GP008 (Safe Command Execution) on a message whose commands only work on the project's own files (`cat src/...`, `pytest tests/...`) is cleared by the framework, and the Guardian's prompt says that relative paths are project files (a false GP008 concern paused the whole system for 78 minutes); a new Python file that would put a folder `x/` beside `x.py` (or `x.py` beside a package `x/`) is not written, with how to do it instead (src/server/ beside src/server.py cost a run 4 hours of ImportError).
 * **Round 5o:** a command stops only the project's own processes: `pkill` / `killall` / `pgrep | xargs kill` / `kill PID` / `fuser -k` / `lsof | xargs kill` that would reach TrippleEffect itself (or any process not started in the workspace) is NOT run, and the refusal names the project's matching processes by pid (an agent's `pkill -f "python.*main"` stopped the framework); a Python file that imports its own folder as a package is started as `python -m src.main` by the run check, and a README that says `python src/main.py` for it is named.
 * **Round 5n:** the run check opens the page the way a browser does: a `200 text/html` answer with an EMPTY body (a handler that failed after the headers, e.g. Python's `wfile.write()` given a str) is named with the server's own error for that request; a `websockets` import counts as a WebSocket server only when its `serve()` is called.
 * **Round 5m:** a `replace_function` that brings a start block (`if (require.main === module)` / `if __name__ == '__main__':`) removes the bare top-level call of the same function the file still made when it was loaded (W1's tests hung for six minutes behind it); the test-hang hint names the line that has to go; the run check names a JavaScript server that never calls `.listen(...)` and only keeps running because of its timers.

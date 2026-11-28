@@ -418,9 +418,9 @@ def test_the_server_version_is_logged(caplog):
     from src.config.model_registry import log_ollama_server_version
     session = _Session(_Response(200, {"version": "0.12.3"}))
     with caplog.at_level(logging.INFO, logger="src.config.model_registry"):
-        assert run(log_ollama_server_version(session, "https://oli.gaborkukucska.com")) == "0.12.3"
-    assert session.urls == ["https://oli.gaborkukucska.com/api/version"]
-    assert "Ollama endpoint https://oli.gaborkukucska.com: server version 0.12.3." in caplog.text
+        assert run(log_ollama_server_version(session, "https://ollama.example.com")) == "0.12.3"
+    assert session.urls == ["https://ollama.example.com/api/version"]
+    assert "Ollama endpoint https://ollama.example.com: server version 0.12.3." in caplog.text
     assert run(log_ollama_server_version(_Session(_Response(404, {})), "http://h")) is None
     assert run(log_ollama_server_version(_Session(error=OSError("refused")), "http://h")) is None
     assert run(log_ollama_server_version(_Session(_Response(200, ["x"])), "http://h")) is None

@@ -1,5 +1,6 @@
 # START OF FILE src/llm_providers/ollama_provider.py
 import aiohttp
+from src.config.ollama_auth import ollama_auth_headers
 import json
 import math
 import asyncio
@@ -764,6 +765,8 @@ class OllamaProvider(BaseLLMProvider):
         headers = {
             'Accept': 'application/json, text/event-stream',
         }
+        # Round 5q: the credentials a protected remote server asks for (only for servers listed in OLLAMA_API_URLS).
+        headers.update(ollama_auth_headers(self.base_url))
         session = aiohttp.ClientSession(
             base_url=self.base_url,
             timeout=timeout,

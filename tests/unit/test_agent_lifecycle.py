@@ -168,7 +168,7 @@ class TestProviderNames(unittest.TestCase):
 
     def test_base_provider_type(self):
         for name, base in [("ollama-local", "ollama"), ("ollama-local-10-0-0-5", "ollama"),
-                           ("ollama-local-oli-gaborkukucska-com", "ollama"), ("ollama-local-1", "ollama"),
+                           ("ollama-local-ollama-example-com", "ollama"), ("ollama-local-1", "ollama"),
                            ("ollama-proxy", "ollama"), ("vllm-local-1-2-3-4", "vllm"), ("litellm-local", "litellm"),
                            ("openrouter", "openrouter"), ("openai", "openai"), ("ollama", "ollama"), ("", ""), (None, "")]:
             with self.subTest(name=name):

@@ -2,7 +2,7 @@
 """
 Round 2l: fixtures from the 2026-10-20 13:08-16:44 run (project Browser_Snake_Game, session startup_1792472935).
 
-* 13:08:55 - with MODEL_TIER=LOCAL, LOCAL_API_SCAN_ENABLED=false and OLLAMA_API_URLS="https://oli.gaborkukucska.com", the
+* 13:08:55 - with MODEL_TIER=LOCAL, LOCAL_API_SCAN_ENABLED=false and OLLAMA_API_URLS="https://ollama.example.com", the
   registry still verified http://localhost:11434 and http://127.0.0.1:11434, registered them as 'ollama-local', named the
   remote server 'ollama-local-unknown-host' (and failed its duplicate check: "invalid literal for int() with base 10: ''"),
   and spread the agents round-robin: Admin AI and PM1 on localhost, the Guardian and W1 on the remote server.
@@ -21,21 +21,21 @@ from src.config.model_registry import (
     ModelRegistry, drop_default_localhost_ollama, provider_suffix_for_host, url_host_port,
 )
 
-REMOTE = "https://oli.gaborkukucska.com"
+REMOTE = "https://ollama.example.com"
 URLS_13_08 = {"http://127.0.0.1:11434", "http://127.0.0.1:8000", "http://localhost:4000", "http://localhost:11434", REMOTE,
               "http://127.0.0.1:4000", "http://localhost:8000"}
 
 
 # --- URL helpers ----------------------------------------------------------------------------------------------------------
 def test_url_host_port():
-    assert url_host_port(REMOTE) == ("oli.gaborkukucska.com", 443)
-    assert url_host_port("http://oli.gaborkukucska.com/") == ("oli.gaborkukucska.com", 80)
+    assert url_host_port(REMOTE) == ("ollama.example.com", 443)
+    assert url_host_port("http://ollama.example.com/") == ("ollama.example.com", 80)
     assert url_host_port("http://localhost:11434") == ("localhost", 11434)
     assert url_host_port("192.168.0.22:11434") == ("192.168.0.22", 11434)
 
 
 def test_provider_suffix_for_host():
-    assert provider_suffix_for_host("oli.gaborkukucska.com") == "oli-gaborkukucska-com"
+    assert provider_suffix_for_host("ollama.example.com") == "ollama-example-com"
     assert provider_suffix_for_host("localhost") == "127-0-0-1"
     assert provider_suffix_for_host("192.168.0.22") == "192-168-0-22"
     assert provider_suffix_for_host("") == "unknown-host"
@@ -83,13 +83,13 @@ def test_only_the_configured_ollama_server_is_used():
     registry, checked = _discover(_settings())
     assert REMOTE in checked
     assert "http://localhost:11434" not in checked and "http://127.0.0.1:11434" not in checked
-    assert sorted(registry.available_models) == ["ollama-local-oli-gaborkukucska-com"]
-    assert registry._reachable_providers["ollama-local-oli-gaborkukucska-com"] == REMOTE
+    assert sorted(registry.available_models) == ["ollama-local-ollama-example-com"]
+    assert registry._reachable_providers["ollama-local-ollama-example-com"] == REMOTE
 
 
 def test_localhost_is_added_on_request():
     registry, checked = _discover(_settings(include_localhost=True))
-    assert sorted(registry.available_models) == ["ollama-local", "ollama-local-oli-gaborkukucska-com"]
+    assert sorted(registry.available_models) == ["ollama-local", "ollama-local-ollama-example-com"]
 
 
 def test_without_explicit_urls_localhost_is_used_as_before():
@@ -203,7 +203,7 @@ def test_the_cycle_handler_refuses_the_wait_request(store):
 
         agent = MagicMock(spec=Agent)
         agent.agent_id, agent.agent_type, agent.state, agent.status = "W1", "worker", "worker_report", AGENT_STATUS_IDLE
-        agent.provider_name, agent.model, agent.persona = "ollama-local-oli-gaborkukucska-com", "qwen3.5:9b-q4_K_M", "Coder"
+        agent.provider_name, agent.model, agent.persona = "ollama-local-ollama-example-com", "qwen3.5:9b-q4_K_M", "Coder"
         agent.message_history = [{"role": "system", "content": "worker prompt"}]
         agent._failover_state, agent._failed_models_this_cycle = {}, set()
 
