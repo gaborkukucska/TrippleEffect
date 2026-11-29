@@ -2,7 +2,7 @@
 import os
 from dotenv import load_dotenv
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 import logging
 import json
 import yaml # For loading governance principles
@@ -116,6 +116,46 @@ def env_duplicate_warnings(path: Path, secret_name_re: str = r"KEY|TOKEN|SECRET|
 # list entry that was not a dict raised AttributeError in the validation itself, which emptied the whole list.
 GOVERNANCE_PRINCIPLE_KEYS = ("id", "name", "text", "applies_to", "enabled")
 GOVERNANCE_PRINCIPLE_DISPLAY_KEYS = ("name", "text")
+
+
+# Round 5t: the decision model settings - .env name: (config.yaml `decision_models:` key, default, kind)
+DECISION_SETTING_SPECS: Dict[str, Tuple[str, Any, str]] = {
+    "DECISION_MODELS_ENABLED": ("enabled", False, "bool"),
+    "DECISION_MODEL_URL": ("url", "", "str"),
+    "DECISION_MODEL": ("model", "tev1:0.8b", "str"),
+    "DECISION_TIMEOUT_SECONDS": ("timeout_seconds", 10.0, "seconds"),
+    "DECISION_MAX_STATE_CHARS": ("max_state_chars", 12000, "count"),
+    "DECISION_GUARDIAN_ENABLED": ("guardian_enabled", True, "bool"),
+    "DECISION_GUARDIAN_CLEAR_THRESHOLD": ("guardian_clear_threshold", 0.9, "probability"),
+    "DECISION_PM_WAKE_ENABLED": ("pm_wake_enabled", True, "bool"),
+    "DECISION_PM_SKIP_THRESHOLD": ("pm_skip_threshold", 0.15, "probability"),
+    "DECISION_PM_MAX_SKIP_SECONDS": ("pm_max_skip_seconds", 600.0, "seconds"),
+}
+
+
+def _decision_value(name: str, raw: Any, default: Any, kind: str) -> Any:
+    """Round 5t: one DECISION_* value, checked; an invalid value is logged and the default used."""
+    try:
+        if kind == "bool":
+            if isinstance(raw, bool):
+                return raw
+            text = str(raw).strip().lower()
+            if text in ("1", "true", "yes", "on"):
+                return True
+            if text in ("0", "false", "no", "off", ""):
+                return False
+            raise ValueError(raw)
+        if kind == "str":
+            return str(raw or "").strip()
+        value = float(raw)
+        if kind == "probability" and not 0.0 <= value <= 1.0:
+            raise ValueError(raw)
+        if kind in ("seconds", "count") and value <= 0:
+            raise ValueError(raw)
+        return int(value) if kind == "count" else value
+    except (TypeError, ValueError):
+        logger.warning(f"Invalid {name} value {raw!r}; using {default!r}.")
+        return default
 
 
 def optional_float_setting(name: str, default: str) -> Optional[float]:
@@ -414,6 +454,13 @@ class Settings:
         # reply flows while it is generated and is collected into the same events. false = the old non-streamed request.
         self.OLLAMA_STREAM_TOOL_CALLS: bool = os.getenv("OLLAMA_STREAM_TOOL_CALLS", "true").strip().lower() in ("1", "true", "yes", "on")
         logger.info(f"Loaded OLLAMA_STREAM_TOOL_CALLS: {self.OLLAMA_STREAM_TOOL_CALLS}")
+        # --- Round 5t: tool calls written as text when a proxy cuts silent native ones (src/llm_providers/text_tool_calls.py)
+        # auto = after the first such cut for a server and model, on = always, off = never (native tool calls only).
+        text_mode = os.getenv("OLLAMA_TEXT_TOOL_CALLS", "auto").strip().lower()
+        self.OLLAMA_TEXT_TOOL_CALLS: str = text_mode if text_mode in ("auto", "on", "off") else "auto"
+        if text_mode not in ("auto", "on", "off"):
+            logger.warning(f"Invalid OLLAMA_TEXT_TOOL_CALLS '{text_mode}' (auto, on or off); using auto.")
+        logger.info(f"Loaded OLLAMA_TEXT_TOOL_CALLS: {self.OLLAMA_TEXT_TOOL_CALLS}")
 
         # --- Round 4b: thinking of Ollama models (auto = the model's own default, on, off) ---
         # 2026-10-28 (granite4.2:8b-q4_K_M, 9-14 tokens/s) PM1's kick-off replies thought 14,422 and 27,644 characters and an
@@ -463,6 +510,7 @@ class Settings:
 
         self.AGENT_CONFIGURATIONS: List[Dict[str, Any]] = raw_config_data.get("agents", [])  # type: ignore[assignment]
         if not isinstance(self.AGENT_CONFIGURATIONS, list): logger.error("Config error: 'agents' not a list."); self.AGENT_CONFIGURATIONS = []
+        self._load_decision_model_settings(raw_config_data)  # Round 5t
 
         # --- Log Loaded Config Summary ---
         if not self.AGENT_CONFIGURATIONS: print("Warning: No bootstrap agent configurations loaded.")
@@ -471,6 +519,29 @@ class Settings:
 
         self._ensure_projects_dir()
         # _check_required_keys() is now called AFTER ModelRegistry is instantiated below
+
+    # --- Round 5t: decision models (yes / no answers without generated text; src/llm_providers/decision_client.py) ---
+    def _load_decision_model_settings(self, raw_config_data: Any) -> None:
+        """
+        DECISION_* settings: the environment (.env) first, then the `decision_models:` section of config.yaml, then the
+        defaults. Off by default (DECISION_MODELS_ENABLED=false): nothing changes until it is switched on.
+        """
+        section = raw_config_data.get("decision_models") if isinstance(raw_config_data, dict) else None
+        section = section if isinstance(section, dict) else {}
+        for name, (key, default, kind) in DECISION_SETTING_SPECS.items():
+            raw = os.getenv(name)
+            source = ".env"
+            if raw is None or str(raw).strip() == "":
+                raw, source = section.get(key, default), "config.yaml" if key in section else "default"
+            setattr(self, name, _decision_value(name, raw, default, kind))
+        if self.DECISION_MODELS_ENABLED:
+            logger.info(f"Decision models ON: '{self.DECISION_MODEL}' at {self.DECISION_MODEL_URL or '(the first Ollama server)'}"
+                        f" - Guardian pre-check {'on' if self.DECISION_GUARDIAN_ENABLED else 'off'} (clears at >= "
+                        f"{self.DECISION_GUARDIAN_CLEAR_THRESHOLD}), PM wake gate "
+                        f"{'on' if self.DECISION_PM_WAKE_ENABLED else 'off'} (skips at <= {self.DECISION_PM_SKIP_THRESHOLD}, "
+                        f"at most {self.DECISION_PM_MAX_SKIP_SECONDS:g} s).")
+        else:
+            logger.info("Decision models OFF (DECISION_MODELS_ENABLED=false).")
 
     # --- Loading Prompts from prompts.yaml ---
     def _load_prompts_from_yaml(self):

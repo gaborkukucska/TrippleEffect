@@ -180,9 +180,12 @@ class ConfigManager:
         try:
             # Use a temporary file for atomic write
             # Ensure config_to_save has all necessary top-level keys before dumping
-            config_to_save = {
-                "agents": self._config_data.get("agents", [])
-            }
+            # Round 5t: every top-level section is kept (it wrote only 'agents', so a save from the UI dropped any other
+            # section, such as 'decision_models'); 'agents' stays first
+            config_to_save = {"agents": self._config_data.get("agents", [])}
+            for key, value in self._config_data.items():
+                if key != "agents":
+                    config_to_save[key] = value
 
             temp_fd, temp_path_str = tempfile.mkstemp(suffix=".tmp", prefix=self.config_path.name + '_', dir=self.config_path.parent)
             temp_file_path = Path(temp_path_str)

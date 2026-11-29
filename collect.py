@@ -11,7 +11,8 @@ at once; "PASS: ..." / "FAIL: ..." lines of test output are no secrets; v2.11: c
 and the summary names framework files that do not compile and framework checks that failed during the run; v2.12:
 credential headers in the log (a Cloudflare Access secret, a bearer key, Set-Cookie) and the .env values of keys, tokens
 and secrets are redacted in every exported log file; the summary lists the times the run was frozen - the framework's
-"Host sleep detected" warnings and every 10 minutes or more without a log entry)
+"Host sleep detected" warnings and every 10 minutes or more without a log entry; v2.13: what the decision model did
+(Guardian reviews cleared / sent on, PM wakes skipped / allowed, failures) and servers switched to text tool calls)
 
 Run from the TrippleEffect repository root:   python3 collect.py
 Output directory: ~/Desktop/te_session_data     (change with --dest)
@@ -1359,6 +1360,41 @@ def log_gaps(entries: List[Entry], minutes: float = LOG_GAP_MINUTES) -> List[str
     return found
 
 
+# v2.13 (Round 5t): what the decision model did, and servers switched to text tool calls
+DECISION_LINE_KINDS = (
+    ("Guardian reviews cleared without the chat model", re.compile(r"^Decision model: Guardian review CLEARED")),
+    ("Guardian reviews sent on to the chat Guardian", re.compile(r"^Decision model: Guardian review goes to the chat")),
+    ("PM wakes skipped (first of a streak)", re.compile(r"^Decision model: PM '[^']+' is NOT woken")),
+    ("PM wakes the decision model allowed", re.compile(r"^Decision model: PM '[^']+' is woken \(")),
+    ("PM woken after the longest skip", re.compile(r"^Decision model: PM '[^']+' \([^)]*\) is woken - wakes were skipped")),
+    ("decision server not usable", re.compile(r"^Decision model: '[^']+' at \S+ not usable")),
+    ("states too long for the decision model", re.compile(r"^Decision model: the (?:state|request) for")),
+)
+TEXT_TOOL_CALLS_RE = re.compile(r"Tool requests to it are sent as TEXT tool calls from now on")
+
+
+def decision_summary(entries: List[Entry]) -> List[str]:
+    """v2.13: counts of the decision model's work and the text-tool-call switches ([] when there were none)."""
+    counts = {label: 0 for label, _ in DECISION_LINE_KINDS}
+    first_failure = ""
+    switches: List[str] = []
+    for e in entries:
+        for label, pattern in DECISION_LINE_KINDS:
+            if pattern.search(e.msg):
+                counts[label] += 1
+                if label == "decision server not usable" and not first_failure:
+                    first_failure = clip(e.msg, 260)
+        if TEXT_TOOL_CALLS_RE.search(e.msg):
+            switches.append(f"{e.stamp[11:19]}  {clip(e.msg, 200)}")
+    lines = [f"  {label}: {n}" for label, n in counts.items() if n]
+    if first_failure:
+        lines.append(f"  first failure: {first_failure}")
+    if switches:
+        lines.append("  switched to TEXT tool calls (a silent native tool reply was cut):")
+        lines.extend("    " + line for line in switches[:5])
+    return lines
+
+
 def collect_configuration(root: Path, dest: Path, summary: List[str]) -> None:
     """v2.3: config.yaml, .env (redacted), the effective environment and the git state."""
     summary.append("\n## Configuration & environment (secrets redacted)")
@@ -1568,6 +1604,10 @@ def main() -> int:
             summary.append(f"WARNING: the run was frozen {len(gaps)} time(s) (host sleep or a stopped process) - not a "
                            "framework hang:")
             summary.extend("  " + line for line in gaps[:20])
+        decisions = decision_summary(entries)  # v2.13
+        if decisions:
+            summary.append("Decision models / text tool calls (Round 5t):")
+            summary.extend(decisions)
         failed_checks = failed_framework_checks(entries)  # v2.11
         if failed_checks:
             summary.append(f"WARNING: framework checks FAILED during the run ({len(failed_checks)} kind(s)) - the run went on "

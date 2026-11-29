@@ -564,6 +564,11 @@ class AgentManager:
                             if not has_waiting_workers and not has_inbox and not open_work_hint:
                                 logger.debug(f"PM '{agent.agent_id}' is relaxing in MANAGE because no workers are waiting and no messages are queued.")
                                 continue
+                            # Round 5t: woken only because a worker waits - a confident decision model can skip the wake
+                            if has_waiting_workers and not has_inbox and not open_work_hint:
+                                from src.agents.decision_gates import pm_wake_needed
+                                if not await pm_wake_needed(self, agent, "pm_manage"):
+                                    continue
 
                             # --- ADD LOOP COORDINATOR CHECK ---
                             if not self.loop_coordinator.should_intervene(agent.agent_id, "pm_manage_check"):
@@ -638,6 +643,12 @@ class AgentManager:
                                 time_since_wake = current_time - last_wake
                                 if time_since_wake > 60:
                                     should_wake = True
+                                    # Round 5t: only waiting workers (no message, no unassigned ready work): a confident
+                                    # decision model can skip the wake
+                                    from src.agents.decision_gates import pm_wake_needed
+                                    if assignment_hint_for(self, agent) is None and \
+                                            not await pm_wake_needed(self, agent, "pm_standby"):
+                                        continue
                                     # Round 4k: before the first wake last_wake is 0 ("backoff (1793371456.0s > 60s)")
                                     backoff_text = f"{time_since_wake:.1f}s > 60s" if last_wake else "no earlier wake"
                                     logger.info(f"PM '{agent.agent_id}' has NEW waiting workers ({new_waiting_ids}) and backoff ({backoff_text}) cleared. Waking.")

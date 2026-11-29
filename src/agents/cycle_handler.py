@@ -877,6 +877,12 @@ class AgentCycleHandler:
             logger.error(f"Constitutional Guardian agent '{CONSTITUTIONAL_GUARDIAN_AGENT_ID}' has no LLM provider. Failing open (assuming <OK/>).")
             return "<OK/>"
 
+        # Round 5t: a decision model that is confident the text keeps every principle answers <OK/> without the chat
+        # model (DECISION_MODELS_ENABLED + DECISION_GUARDIAN_ENABLED; unsure or unavailable -> the review below, as before)
+        from src.agents.decision_gates import guardian_clears
+        if await guardian_clears(original_agent_final_text, review_context):
+            return "<OK/>"
+
         # Round 1s: reviews can overlap. Remember the status from BEFORE the first overlapping review only; otherwise a second
         # review would "restore" the 'processing' set by the first one and the Guardian would show 'processing' forever.
         active_cg_reviews = getattr(cg_agent, '_cg_active_reviews', 0)

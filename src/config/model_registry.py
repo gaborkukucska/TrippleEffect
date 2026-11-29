@@ -360,10 +360,18 @@ class ModelRegistry:
                                             logger.warning(f"Failed to get details for Ollama model '{model_name}' from {show_url}. Status: {show_response.status}")
                                 except Exception as detail_err:
                                     logger.warning(f"Error fetching details for Ollama model '{model_name}': {detail_err}", exc_info=False)
+                                # Round 5t: a decision model answers /v1/systemone questions and writes no text - never an agent's model
+                                from src.llm_providers.decision_client import is_decision_model
+                                if is_decision_model(model_name, model_info_dict.get("model_capabilities")):
+                                    logger.info(f"Ollama model '{model_name}' at {base_url} is a decision model: not offered "
+                                                "to agents as a chat model.")
+                                    continue
                                 final_models_list.append(model_info_dict)
                             if not final_models_list and raw_models_list: # If detail fetching failed for all but tags worked
                                 logger.warning(f"Ollama endpoint {base_url}: Failed to fetch details for any models, using names from /api/tags only.")
-                                final_models_list = [ModelInfo(id=str(m.get("name")), provider=unique_provider_name) for m in raw_models_list if m.get("name")]
+                                from src.llm_providers.decision_client import is_decision_model
+                                final_models_list = [ModelInfo(id=str(m.get("name")), provider=unique_provider_name) for m in raw_models_list
+                                                     if m.get("name") and not is_decision_model(m.get("name"))]
 
                         else: logger.debug(f"Endpoint {ollama_check_url} returned 200 but response format doesn't match Ollama /api/tags.")
                     else: logger.debug(f"Ollama check failed for {base_url}. Status: {response.status}")

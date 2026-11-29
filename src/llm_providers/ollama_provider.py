@@ -786,6 +786,58 @@ class OllamaProvider(BaseLLMProvider):
         model: str,
         temperature: float,
         max_tokens: Optional[int] = None,
+        tools: Optional[List[ToolDict]] = None,
+        tool_choice: Optional[str] = None,
+        **kwargs
+    ) -> AsyncGenerator[Dict[str, Any], Optional[List[ToolResultDict]]]:
+        """
+        Round 5t: one reply. A request with native tools whose reply a proxy cut while it was silent ("carried nothing":
+        a long tool call is sent only when complete) is retried at once with the tools written into the prompt as TEXT -
+        the reply then streams - and later tool requests to this server and model are sent that way
+        (src/llm_providers/text_tool_calls.py, OLLAMA_TEXT_TOOL_CALLS). Everything else is _stream_completion_once.
+        """
+        from contextlib import aclosing
+        from src.llm_providers.text_tool_calls import (is_silent_cut, remember_text_tool_calls, text_tool_call_messages,
+                                                       text_tool_calls_mode, text_tool_calls_wanted)
+        native = bool(tools) and bool(settings.NATIVE_TOOL_CALLING_ENABLED)
+        if native and text_tool_calls_wanted(self.base_url, model):
+            logger.info(f"OllamaProvider: tools for '{model}' at {self.base_url} are written into the prompt as text "
+                        "(the reply streams; OLLAMA_TEXT_TOOL_CALLS).")
+            async with aclosing(self._stream_completion_once(text_tool_call_messages(messages, tools), model, temperature,
+                                                             max_tokens, None, tool_choice, **kwargs)) as events:
+                async for event in events:
+                    yield event
+            return
+        if not native or text_tool_calls_mode() == "off":
+            async with aclosing(self._stream_completion_once(messages, model, temperature, max_tokens, tools, tool_choice,
+                                                             **kwargs)) as events:
+                async for event in events:
+                    yield event
+            return
+        # a reply with native tools comes as ONE collected reply anyway: its events are held until it is complete
+        held: List[Dict[str, Any]] = []
+        async with aclosing(self._stream_completion_once(messages, model, temperature, max_tokens, tools, tool_choice,
+                                                         **dict(kwargs))) as events:
+            async for event in events:
+                held.append(event)
+        if is_silent_cut(held):
+            remember_text_tool_calls(self.base_url, model)
+            yield {"type": "status", "content": "The reply was cut before anything arrived; asking again with the tool "
+                                                "calls written as text, so the reply streams."}
+            async with aclosing(self._stream_completion_once(text_tool_call_messages(messages, tools), model, temperature,
+                                                             max_tokens, None, tool_choice, **kwargs)) as events:
+                async for event in events:
+                    yield event
+            return
+        for event in held:
+            yield event
+
+    async def _stream_completion_once(
+        self,
+        messages: List[MessageDict],
+        model: str,
+        temperature: float,
+        max_tokens: Optional[int] = None,
         tools: Optional[List[ToolDict]] = None, 
         tool_choice: Optional[str] = None,   
         **kwargs

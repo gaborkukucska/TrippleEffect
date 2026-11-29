@@ -1,13 +1,20 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-11-29 (v2.53, after Round 5s; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-11-29 (v2.53, after Round 5t; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +55. A slow model's file write never arrived through the proxy; decision models
+- **Severity:** High (P1) / feature
+- **Description:** 2026-11-29 10:13-10:35 (qwen3.5:9b-q4_K_M, remote Ollama behind Cloudflare, 8-17 output tokens/s): W1's request to write src/server.py got its headers and then nothing - Ollama sends a native tool call only when it is complete - and the proxy closed the connection after ~128 s, four times in a row ("carried nothing"); failover was exhausted and the run stood still. The user also asked for decision models (yes / no answers without a chat reply) for the Guardian and the PM, usable on a second small device.
+- **Status (Round 5t):** such a request is asked again at once with the tools written into the prompt as text (the reply streams) and the server + model are remembered (`OLLAMA_TEXT_TOOL_CALLS`); decision models pre-check the Guardian's reviews and gate the PM's timer wakes (off by default: `DECISION_MODELS_ENABLED` / `decision_models:` in config.yaml); a config.yaml save keeps every section. Details: PROJECT_PLAN.md Round 5t.
+- **Next step:** a run with the 9B: does "switched to TEXT tool calls" appear in the collect summary, and do the writes arrive? A run with a decision model on a second device: how many reviews are cleared, how many PM wakes skipped, and does any skipped wake delay a worker (watch for "woken anyway")? The thresholds may need tuning from that data.
+- **Files:** `src/llm_providers/text_tool_calls.py`, `src/llm_providers/decision_client.py`, `src/agents/decision_gates.py`, `src/llm_providers/ollama_provider.py`, `src/config/settings.py`, `src/config/config_manager.py`, `src/config/model_registry.py`, `src/agents/cycle_handler.py`, `src/agents/manager.py`, `collect.py`, `.env.example`, `config.yaml(.example)`, `tests/unit/test_round5t.py`
 
 ### +54. Yesterday's server held today's port all night
 - **Severity:** Critical (P0)
