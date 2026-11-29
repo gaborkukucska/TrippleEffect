@@ -276,7 +276,11 @@ def test_the_kickoff_of_09_29_08_writes_javascript_tests(tmp_path, monkeypatch):
     assert "in tests/game_logic.test.js [Framework note: the code these tests check is JavaScript" in task_7["description"]
     assert "tests/test_game_logic.py" not in task_7["description"]
     md = (ws / "PROJECT_STRUCTURE.md").read_text(encoding="utf-8")
-    assert "test_game_logic.py" not in md and "game_logic.test.js" in md and pkw.MIXED_TEST_LANGUAGE_NOTE in md
+    assert "test_game_logic.py" not in md and "game_logic.test.js" in md
+    # Round 5s: the note names the command for the planned tests (tests/*.test.js would miss tests/test_snake_game.js)
+    assert pkw.with_planned_test_command(pkw.MIXED_TEST_LANGUAGE_NOTE, ["tests/game_logic.test.js",
+                                                                       "tests/test_snake_game.js"]) in md
+    assert "(run with `node --test tests/game_logic.test.js tests/test_snake_game.js`)" in md
     assert (ws / "conftest.py").exists()                                       # the server is Python
 
 

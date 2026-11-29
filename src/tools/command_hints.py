@@ -200,7 +200,13 @@ async def background_start_note(workspace: Optional[Path], log_rel: Optional[str
         if cause:
             note += cause
         elif _ADDRESS_IN_USE_RE.search(text):
-            note += _port_in_use_text(Path(workspace), command, text)
+            # Round 5s: a program an agent left running in an EARLIER run holds the port - the framework stops it
+            from src.utils.orphans import free_port_from_orphan
+            freed = await free_port_from_orphan(_started_port(Path(workspace), command, text))
+            if freed:
+                note += f"\nThe {freed}. Start the program again now (with ' &' at the end)."
+            else:
+                note += _port_in_use_text(Path(workspace), command, text)
         else:
             note += "\nFix that error and start it again."
         return note

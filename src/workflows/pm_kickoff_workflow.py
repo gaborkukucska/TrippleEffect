@@ -287,6 +287,27 @@ JS_TEST_LANGUAGE_NOTE = ("FRAMEWORK NOTE: the code of this project is JavaScript
 
 from src.utils.js_test_checks import node_test_command  # noqa: E402 - Round 4f
 
+# Round 5s: the test command in the framework's notes is the one that runs the PLANNED test files. 2026-11-28 23:21
+# (WiFi_Snake_Multiplayer) the structure planned tests/test_score_logic/score_logic.test.js and
+# tests/test_leaderboard/leaderboard.test.js, but the note said "run with `node --test tests/*.test.js`": W1 put exactly that
+# into package.json at 23:23, a pattern that matches no file in a sub-folder - every `npm test` of the run ran NO tests.
+DEFAULT_NODE_TEST_COMMAND = "node --test tests/*.test.js"
+
+
+def planned_js_tests(planned_files: List[str]) -> List[str]:
+    """Round 5s: the planned JavaScript / TypeScript test files."""
+    return [f for f in planned_files if str(f).lower().endswith(tuple(_JS_EXTENSIONS)) and _TEST_PATH_RE.search(str(f))]
+
+
+def with_planned_test_command(text: str, planned_files: List[str]) -> str:
+    """Round 5s: `node --test tests/*.test.js` in a framework note replaced by the command that runs the planned JavaScript
+    test files (node_test_command); unchanged when none is planned, or when they are tests/*.test.js anyway."""
+    tests = planned_js_tests(planned_files)
+    if not tests or f"`{DEFAULT_NODE_TEST_COMMAND}`" not in str(text):
+        return text
+    command = node_test_command(files=tests)
+    return str(text).replace(f"`{DEFAULT_NODE_TEST_COMMAND}`", f"`{command}`")
+
 
 def align_test_language(planned_files: List[str]) -> Tuple[List[str], Optional[str]]:
     """
@@ -836,6 +857,7 @@ def render_project_structure_md(dirs: List[str], planned_files: List[str], code_
     test_lines = PYTHON_TEST_LINES if python_project else OTHER_STACK_TEST_LINES
     if python_project and any(str(f).lower().endswith(_JAVASCRIPT_SUFFIXES) for f in planned_files):
         test_lines = PYTHON_TEST_LINES + MIXED_STACK_TEST_LINES  # Round 3q
+        test_lines = [with_planned_test_command(line, planned_files) for line in test_lines]  # Round 5s
     lines = [
         "# Project Directory Structure",
         "",
@@ -1187,7 +1209,8 @@ class PMKickoffWorkflow(BaseWorkflow):
                             renamed_files.append(target)
                     planned_files = renamed_files
                     python_code = [f for f in planned_files if f.endswith(".py") and not _TEST_PATH_RE.search(f)]
-                    language_note_3s = MIXED_TEST_LANGUAGE_NOTE if python_code else JS_TEST_LANGUAGE_NOTE
+                    language_note_3s = with_planned_test_command(  # Round 5s
+                        MIXED_TEST_LANGUAGE_NOTE if python_code else JS_TEST_LANGUAGE_NOTE, planned_files)
                     notes.append("Python test file(s) for JavaScript code planned as JavaScript tests: "
                                  + ", ".join(f"{old} -> {new}" for old, new in test_renames.items()) + ".")
                     code_base_definitions = (f"{code_base_definitions}\n\n{language_note_3s}" if isinstance(code_base_definitions, str)
@@ -1195,6 +1218,7 @@ class PMKickoffWorkflow(BaseWorkflow):
                                              else language_note_3s)
                 planned_files, language_note = align_test_language(planned_files)  # Round 3c
                 if language_note:
+                    language_note = with_planned_test_command(language_note, planned_files)  # Round 5s
                     notes.append("the code is JavaScript: the planned Python test files were dropped (JavaScript tests instead).")
                     code_base_definitions = (f"{code_base_definitions}\n\n{language_note}" if isinstance(code_base_definitions, str)
                                              else [code_base_definitions, language_note] if code_base_definitions else language_note)

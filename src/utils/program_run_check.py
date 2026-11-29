@@ -873,6 +873,10 @@ async def program_run_problem(workspace: Any, agent_id: str = "framework") -> Op
             free_before = not port_open(port)
             if not free_before and await stop_stale_copy(port, root):
                 free_before = not port_open(port)
+            if not free_before:  # Round 5s: a program an agent left running in an EARLIER framework run
+                from src.utils.orphans import free_port_from_orphan
+                if await free_port_from_orphan(port):
+                    free_before = not port_open(port)
 
         async def probe_later():
             await asyncio.sleep(HTTP_PROBE_DELAY_SECONDS)

@@ -23,6 +23,10 @@ What it guarantees (Review items S1, S3, R4, R10):
   Linux /proc only), so the agent can be told whether the program was stuck in a loop (busy) or waiting (idle).
 * Round 3u: a pytest command gets ``-o faulthandler_timeout=<half the timeout>`` in ``PYTEST_ADDOPTS``, so a test that
   does not end prints where it is stuck (``with_pytest_hang_report``).
+* Round 5s: every shell carries the framework's identity (``TE_FRAMEWORK_PID`` / ``TE_FRAMEWORK_STARTED``), every process
+  group it starts is recorded, and ``stop_started_groups()`` stops those still running when the framework shuts down - a
+  server an agent started with ' &' outlived its run and held port 3000 through the whole next run
+  (``src/utils/orphans.py``).
 
 This is NOT an OS-level sandbox: the command still runs as the server user and
 can reach the network and any path that user can. Deterministic command rules
@@ -37,7 +41,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -224,7 +228,50 @@ def build_sandbox_env(
     # Round 5i: marks the processes the framework's agent shells start (a server left running is found by it and only
     # such a copy is ever stopped by the run check - src/utils/program_run_check.py stop_stale_copy)
     env[SANDBOX_MARKER_VAR] = "1"
+    # Round 5s: which framework process started it - a process whose framework is gone is an orphan (src/utils/orphans.py)
+    from src.utils.orphans import framework_identity
+    env.update(framework_identity())
     return env
+
+
+# --- Round 5s: the process groups the agents' shells started -----------------------------------------------------------
+# pgid -> (agent, command, cwd). A command's shell is the leader of its own group (start_new_session=True), and a job it
+# detaches with ' &' keeps that group, so stopping the group stops the server it left running.
+_STARTED_GROUPS: Dict[int, Tuple[str, str, str]] = {}
+
+
+def record_started_group(pgid: Optional[int], agent_id: str, command: str, cwd: Any) -> None:
+    """Remembers a process group an agent's command started (groups that have ended are dropped on the way)."""
+    if not pgid:
+        return
+    for old in [g for g in _STARTED_GROUPS if not group_alive(g)]:
+        _STARTED_GROUPS.pop(old, None)
+    _STARTED_GROUPS[int(pgid)] = (str(agent_id), str(command)[:200], str(cwd))
+
+
+async def stop_started_groups(reason: str = "shutdown") -> int:
+    """Stops every recorded process group that still runs (SIGTERM, then SIGKILL after KILL_GRACE_SECONDS); the number
+    stopped. Never the framework's own group. Never raises."""
+    stopped = 0
+    try:
+        own = os.getpgrp()
+        for pgid, (agent_id, command, _cwd) in list(_STARTED_GROUPS.items()):
+            if pgid == own or not group_alive(pgid):
+                _STARTED_GROUPS.pop(pgid, None)
+                continue
+            _signal_group(pgid, signal.SIGTERM)
+            waited = 0.0
+            while waited < KILL_GRACE_SECONDS and group_alive(pgid):
+                await asyncio.sleep(0.1)
+                waited += 0.1
+            if group_alive(pgid):
+                _signal_group(pgid, signal.SIGKILL)
+            _STARTED_GROUPS.pop(pgid, None)
+            stopped += 1
+            logger.info(f"sandbox_runner: stopped process group {pgid} of {agent_id} ({reason}): `{command[:120]}`")
+    except Exception as err:
+        logger.warning(f"sandbox_runner: stopping the agents' processes failed ({err}).")
+    return stopped
 
 
 # --- Round 3u: where a pytest run that does not end is stuck ------------------------
@@ -518,6 +565,7 @@ async def run_sandboxed(
             logger.error(f"sandbox_runner: failed to start '{tool_name}' command for agent {agent_id}: {e}", exc_info=True)
             return SandboxResult(status="error", message=f"Error starting command: {type(e).__name__} - {e}",
                                  command_executed=command_to_run)
+        record_started_group(process.pid, agent_id, command, cwd)  # Round 5s
 
         status = "completed"
         cpu_busy: Optional[float] = None

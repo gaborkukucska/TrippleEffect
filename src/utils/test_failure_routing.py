@@ -371,8 +371,36 @@ MAX_RUN_FIX_ROUNDS = 4
 RUN_FIX_TAG = "run_fix"
 
 
+# Round 5s: a fix task that itself fails its program check. 2026-11-29 03:02-04:26 (WiFi_Snake_Multiplayer) PM1 moved the
+# fix tasks for W1's src/server/server.js to W4 and W3 (W1 was busy); each refused finish of such a fix task routed a NEW fix
+# task back to W1 with a new verifies:<fix task> tag - so MAX_RUN_FIX_ROUNDS never counted - and the title nested one level
+# deeper each time ("Fix src/server/server.js: the program check of 'Fix src/server/server.js: the program check of
+# 'Create missing ...'"). A fix task now keeps the root of its chain: its own file is its worker's to fix, other files are
+# routed under the ROOT verify task's tag (and counted there), and the title names the root task.
+_NESTED_RUN_FIX_RE = re.compile(r"^Fix [^:\n]+: the program check of '(.*)$", re.DOTALL)
+_RUN_FIX_FILE_RE = re.compile(r"^Fix ([^:\s]+): the program check of '")
+
+
+def root_verification_label(text: str) -> str:
+    """Round 5s: the label of the task at the root of a fix-task chain ('Fix a: the program check of 'Fix a: the program
+    check of 'Run all tests' failed ...' failed ...' -> 'Run all tests')."""
+    label = " ".join(str(text or "").split())
+    for _ in range(10):
+        match = _NESTED_RUN_FIX_RE.match(label)
+        if not match:
+            break
+        label = match.group(1)
+    return label.split("' failed because of this file", 1)[0]
+
+
+def run_fix_file(text: str) -> Optional[str]:
+    """Round 5s: the file a run fix task is about ('Fix src/server/server.js: the program check of ...'), or None."""
+    match = _RUN_FIX_FILE_RE.match(" ".join(str(text or "").split()))
+    return match.group(1) if match else None
+
+
 def run_fix_text(rel: str, problems: List[str], verification_text: str, command: str) -> str:
-    label = " ".join(str(verification_text).split())[:100]
+    label = root_verification_label(verification_text)[:100]
     shown = "\n".join(f"- {' '.join(str(p).split())[:700]}" for p in problems[:3])
     return (f"Fix {rel}: the program check of '{label}' failed because of this file:\n{shown}\n"
             f"Run `{command}` with command_executor (with ' &' at the end for a server: the result says 2.5 s later whether "
@@ -401,6 +429,9 @@ async def route_run_failures(tool: Any, tw: Any, project_name: str, session_name
         if not problems:
             return None
         task_uuid = str(get_task_field(task, "uuid", ""))
+        task_tags = {str(x) for x in (get_task_field(task, "tags") or [])}
+        own_file = run_fix_file(description) if RUN_FIX_TAG in task_tags else None  # Round 5s: a fix task's own file
+        root_tag = next((t for t in sorted(task_tags) if t.startswith("verifies:")), None) if own_file else None
         workspace = resolve_shared_workspace(settings.PROJECTS_BASE_DIR, str(project_name), str(session_name))
         entry = server_entry(workspace)
         command = entry[0] if entry else "the program's start command"
@@ -413,11 +444,14 @@ async def route_run_failures(tool: Any, tw: Any, project_name: str, session_name
         by_file: Dict[str, List[str]] = {}
         for rel, text in problems:
             by_file.setdefault(str(rel), []).append(str(text))
-        tag = verifies_tag(task_uuid)
+        tag = root_tag or verifies_tag(task_uuid)  # Round 5s: a fix task routes under its chain's root
         aliases = tool._load_aliases(project_name, session_name)
         routed: List[Tuple[str, str, str, bool]] = []  # (file, owner, fix task uuid, new)
         kept: List[str] = []  # files of the task worker itself (or nobody's): they stay in the refusal
         for rel, items in by_file.items():
+            if own_file and rel == own_file:
+                kept.append(rel)  # Round 5s: the file this fix task is about is its worker's to fix - no fix task for it
+                continue
             owner = test_file_owner(all_tasks, workspace, rel, task_uuid, worker, worker_ids)
             if owner is None:
                 kept.append(rel)

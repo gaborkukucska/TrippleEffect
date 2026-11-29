@@ -107,6 +107,16 @@ async def lifespan(app: FastAPI):
             logger.warning(f"Configuration: {env_warning}")
     except Exception as env_check_error:
         logger.debug(f"Configuration: .env duplicate check failed: {env_check_error}")
+    # Round 5s: programs agents started in an earlier run that are still running (2026-11-29: yesterday's game server held
+    # port 3000 through the whole run) are stopped before any agent starts
+    try:
+        from src.utils.orphans import stop_orphans
+        left_over = await stop_orphans("startup")
+        if left_over:
+            logger.warning(f"Lifespan: stopped {len(left_over)} program(s) agents had left running in an earlier run: "
+                           + "; ".join(left_over))
+    except Exception as orphan_error:
+        logger.warning(f"Lifespan: the check for programs left running by an earlier run failed: {orphan_error}")
 
     # --- Initialize Database Explicitly ---
     # Call the async initialization function here, within the running event loop
@@ -176,6 +186,14 @@ async def lifespan(app: FastAPI):
     logger.info("Application shutdown sequence initiated...")
     if sleep_watch_task is not None:
         sleep_watch_task.cancel()
+    # Round 5s: the programs the agents started (servers left running with ' &') end with the framework
+    try:
+        from src.tools.sandbox_runner import stop_started_groups
+        stopped_groups = await stop_started_groups("shutdown")
+        if stopped_groups:
+            logger.info(f"Lifespan: stopped {stopped_groups} program(s) the agents had left running.")
+    except Exception as e:
+        logger.warning(f"Lifespan: stopping the agents' programs failed: {e}")
     # 1. Cleanup Agent Manager (saves metrics, quarantine, ends DB session)
     if app.state.agent_manager:
         try:

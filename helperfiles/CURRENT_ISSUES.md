@@ -1,13 +1,20 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-11-28 (v2.53, after Round 5r; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-11-29 (v2.53, after Round 5s; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +54. Yesterday's server held today's port all night
+- **Severity:** Critical (P0)
+- **Description:** 2026-11-28 23:20 - 2026-11-29 07:31 (qwen3.5:4b, WiFi_Snake_Multiplayer): kick-off tasks 1-7 in 30 minutes, then 7.5 hours on the verify task. A server an agent of the previous run had started with ` &` survived that run's clean shutdown and held port 3000 from 23:25 on: EADDRINUSE on every start, refused kills (rightly), and a PM task to copy the server to the leftover's path (`public/server/server.js`). Fix tasks moved by the PM to other workers bred nested fix tasks for the author (no `MAX_RUN_FIX_ROUNDS` limit). The kick-off note's `node --test tests/*.test.js` matched none of the planned tests in sub-folders, so `npm test` ran no tests.
+- **Status (Round 5s):** agent shells carry the framework's identity; the framework stops its agents' programs at shutdown, stops leftovers of earlier runs at startup and frees a port one holds (run check, background start); a fix task keeps its chain's root and its own file; the notes name the command for the planned test files. Details: PROJECT_PLAN.md Round 5s.
+- **Next step:** in the next run check the startup log for "Orphan stopped" (a leftover of the Round 5r run may still run until then) and that no port is busy at the first start. Watch whether the verify task finishes once its port is free and `npm test` finds the tests.
+- **Files:** `src/utils/orphans.py`, `src/tools/sandbox_runner.py`, `src/main.py`, `src/utils/program_run_check.py`, `src/tools/command_hints.py`, `src/utils/test_failure_routing.py`, `src/workflows/pm_kickoff_workflow.py`, `tests/unit/test_round5s.py`, `tests/unit/test_round3s.py`
 
 ### +53. Three hours on a finding nothing could clear, and a server that never answers
 - **Severity:** Critical (P0) / High (security)
