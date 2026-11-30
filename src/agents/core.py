@@ -564,6 +564,7 @@ class Agent:
             self._context_window_full = False
             self._last_reply_output_lost = False  # Round 2x: set again below if this reply's output is lost
             self._last_reply_lost_tokens = 0
+            self._last_reply_connection_cut = 0  # Round 5v: seconds after which a proxy cut this silent tool reply
             self._last_reply_malformed = None  # Round 3w: set below for a reply the server could not parse or stopped
             self._call_imitation_text = None  # Round 2o
             # Round 2h: what this reply thought (from 'finish_info'), and thinking switched off for a retry after a reply
@@ -706,6 +707,7 @@ class Agent:
                 if lost_tokens:
                     self._last_reply_output_lost = True
                     self._last_reply_lost_tokens = lost_tokens
+                    self._last_reply_connection_cut = int(finish_event_data.get("connection_cut_seconds") or 0)
                     self._consecutive_output_lost_replies = getattr(self, '_consecutive_output_lost_replies', 0) + 1
                     logger.warning(f"Agent {self.agent_id}: reply finished with {finish_event_data.get('output_tokens')} "
                                    f"output tokens but delivered no text and no tool call (output lost, "

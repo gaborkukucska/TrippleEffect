@@ -10,8 +10,8 @@ the same Ollama), which then waited 8 h 14 min for the user.
    check does); a copy that runs the current code is named as the running program.
 3. All 49 decision-model requests timed out on the chat model's own server: after DECISION_MAX_FAILURES failures in a row
    decision models are off for the run, and a shared server is named.
-4. "[Ollama Error]: XML syntax error on line N: unexpected EOF" (Ollama could not read the tool call itself): the request
-   is asked again with the tools as text.
+4. (Round 5u asked a reply Ollama could not read again with the tools as text; Round 5v removed that - Ollama's own
+   tool parser reads a call written as text too - see test_round5v.py.)
 5. Notices about an earlier unusable reply stayed in the history for 17 more requests: they go once a reply works.
 6. collect.py v2.14 names every time the whole system waited for the user.
 """
@@ -288,71 +288,6 @@ def test_the_failure_limit_setting(monkeypatch):
         assert yaml.safe_load((REPO / config).read_text(encoding="utf-8"))["decision_models"]["max_failures"] == 3
 
 
-# ============================================================================================ 4. a tool call Ollama could not read
-TOOLS = [{"type": "function", "function": {"name": "file_system", "description": "Read and write project files.",
-                                            "parameters": {"type": "object", "properties": {
-                                                "action": {"type": "string"}, "filename": {"type": "string"},
-                                                "content": {"type": "string"}}}}}]
-
-
-def test_an_ollama_parse_error_is_recognised():
-    from src.llm_providers.text_tool_calls import tool_parse_error
-    error = {"type": "error", "content": "[Ollama Error]: XML syntax error on line 18: unexpected EOF"}
-    assert tool_parse_error([error]) == error["content"]
-    assert tool_parse_error([{"type": "status", "content": "x"}, error, {"type": "finish"}]) == error["content"]
-    assert tool_parse_error([{"type": "error", "content": "[Ollama Error]: error parsing tool call: raw='{'"}])
-    assert tool_parse_error([error, {"type": "response_chunk", "content": "text"}]) is None
-    assert tool_parse_error([{"type": "error", "content": "[Ollama Error]: model requires more system memory"}]) is None
-    assert tool_parse_error([]) is None
-
-
-def test_a_tool_call_ollama_could_not_read_is_asked_again_as_text():
-    from aiohttp import web
-    from src.llm_providers.ollama_provider import OllamaProvider
-    from src.llm_providers.text_tool_calls import text_tool_calls_wanted
-    payloads = []
-    write = ('<tool_call>\n<function=file_system>\n<parameter=action>\nwrite\n</parameter>\n<parameter=content>\n'
-             '<p class="score">0</p>\n</parameter>\n</function>\n</tool_call>')
-
-    async def chat(request):
-        body = await request.json()
-        payloads.append(body)
-        if body.get("tools"):                                         # 2026-11-30 00:00:04 - 00:01:51, four in a row
-            return web.Response(status=200, content_type="application/x-ndjson",
-                                body=(json.dumps({"error": "XML syntax error on line 18: unexpected EOF"}) + "\n").encode())
-        lines = [json.dumps({"message": {"role": "assistant", "content": write}, "done": False}),
-                 json.dumps({"message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop",
-                             "prompt_eval_count": 10, "eval_count": 30})]
-        return web.Response(status=200, content_type="application/x-ndjson", body=("\n".join(lines) + "\n").encode())
-
-    registry = types.SimpleNamespace(get_model_info=lambda model: {"model_capabilities": ["completion", "tools"]})
-    history = [{"role": "system", "content": "w"}, {"role": "user", "content": "write public/index.html"}]
-
-    async def go():
-        app = web.Application()
-        app.router.add_post("/api/chat", chat)
-        runner = web.AppRunner(app)
-        await runner.setup()
-        site = web.TCPSite(runner, "127.0.0.1", 0)
-        await site.start()
-        url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
-        try:
-            provider = OllamaProvider(base_url=url, model_registry=registry)
-            events = [e async for e in provider.stream_completion(messages=history, model="qwen3.5:4b-q4_K_M",
-                                                                    temperature=0.1, max_tokens=64, tools=TOOLS)]
-            return url, events
-        finally:
-            await runner.cleanup()
-    with quiet():
-        url, events = run(go())
-    assert [bool(p.get("tools")) for p in payloads] == [True, False]
-    assert payloads[1]["messages"][0]["content"].startswith("w\n\n# Tools\n")
-    assert "".join(e.get("content", "") for e in events if e.get("type") == "response_chunk") == write
-    assert not any(e.get("type") == "error" for e in events)
-    assert any(e.get("type") == "status" and "could not read the tool call" in e.get("content", "") for e in events)
-    assert not text_tool_calls_wanted(url, "qwen3.5:4b-q4_K_M")                     # only that request
-
-
 # ============================================================================================ 5. stale notices
 def test_notices_about_earlier_unusable_replies_leave_the_history():
     from src.agents.core import drop_stale_reply_notices
@@ -393,7 +328,7 @@ LOG = """2026-11-30 06:31:58,933 - src.agents.cg_escalation - WARNING - CGEscala
 2026-11-30 14:46:03,962 - src.agents.manager - INFO - Manager: cycle for agent 'W2' not started now: the system is paused.
 2026-11-30 14:46:03,963 - src.llm_providers.decision_client - WARNING - Decision model: 'tev1:0.8b' at http://localhost:11434 not usable (no answer within 10 s (DECISION_TIMEOUT_SECONDS)) - 3 failures in a row (DECISION_MAX_FAILURES=3): decision models are OFF for the rest of this run; the chat model decides.
 2026-11-30 14:46:03,964 - src.llm_providers.decision_client - WARNING - Decision model server http://localhost:11434 is also the chat model's server. Ollama runs ...
-2026-11-30 14:46:03,965 - src.llm_providers.ollama_provider - WARNING - OllamaProvider: 'qwen3.5:4b-q4_K_M' at http://localhost:11434: Ollama could not read the tool call of the reply ([Ollama Error]: XML syntax error on line 18: unexpected EOF); asking again with the tool calls written as text.
+2026-11-30 14:46:03,965 - src.llm_providers.ollama_provider - WARNING - OllamaProvider: 'qwen3.5:4b-q4_K_M' at http://localhost:11434: the connection ended after 128 s before anything of the reply arrived - a tool call that takes longer than the connection allows (a proxy ends a request in which nothing was sent for about 100 s). Returned to the agent as a reply too slow for the connection: it is told to make the call smaller.
 """
 
 
@@ -407,7 +342,7 @@ def test_collect_names_every_wait_for_the_user_and_the_new_lines():
     lines = collect.decision_summary(entries)
     assert "  decision models switched OFF for the run (too many failures in a row): 1" in lines
     assert "  decision server is also the chat model's server: 1" in lines
-    assert "  tool calls Ollama could not read, asked again as text: 1" in lines
+    assert "  tool replies too slow for the connection (returned to the agent: write in smaller parts): 1" in lines
     assert "  decision server not usable: 1" in lines
 
 # END OF FILE tests/unit/test_round5u.py

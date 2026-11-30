@@ -14,7 +14,9 @@ and secrets are redacted in every exported log file; the summary lists the times
 "Host sleep detected" warnings and every 10 minutes or more without a log entry; v2.13: what the decision model did
 (Guardian reviews cleared / sent on, PM wakes skipped / allowed, failures) and servers switched to text tool calls;
 v2.14: decision models switched off for the run, a decision server shared with the chat model, tool calls Ollama could
-not read that were asked again as text, and every time the whole system waited for the user's decision - and how long)
+not read that were asked again as text, and every time the whole system waited for the user's decision - and how long;
+v2.15: tool replies a proxy cut after a minute or more, returned to the agent as too slow for the connection - the
+Round 5u retry as text was removed)
 
 Run from the TrippleEffect repository root:   python3 collect.py
 Output directory: ~/Desktop/te_session_data     (change with --dest)
@@ -1378,7 +1380,9 @@ DECISION_LINE_KINDS += (
     ("decision models switched OFF for the run (too many failures in a row)",
      re.compile(r"decision models are OFF for the rest of this run")),
     ("decision server is also the chat model's server", re.compile(r"^Decision model server \S+ is also the chat model's")),
-    ("tool calls Ollama could not read, asked again as text", re.compile(r"Ollama could not read the tool call of the reply")),
+    # v2.15 (Round 5v)
+    ("tool replies too slow for the connection (returned to the agent: write in smaller parts)",
+     re.compile(r"Returned to the agent as a reply too slow for the connection")),
 )
 
 

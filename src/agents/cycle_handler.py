@@ -152,6 +152,17 @@ def lost_output_notice(agent) -> str:
     tokens = getattr(agent, '_last_output_tokens', 0)
     streak = getattr(agent, '_consecutive_output_lost_replies', 1) or 1
     lost = getattr(agent, '_last_reply_lost_tokens', 0)
+    cut = getattr(agent, '_last_reply_connection_cut', 0)
+    if isinstance(cut, int) and not isinstance(cut, bool) and cut > 0:
+        # Round 5v: a tool reply a proxy cut while nothing was sent (ollama_provider.too_slow_finish_event)
+        return (f"[Framework Notice]: Your last reply produced NOTHING that arrived ({streak} time(s) in a row): the "
+                f"connection to the model server ended after {cut} s, before your tool call was complete - a tool call "
+                "is sent only when it is complete, and the connection allows only about 100 s in which nothing is sent. "
+                "So NOTHING was executed or saved. Make the tool call smaller, so it is written in well under a minute: "
+                "change only the lines that need to change (code_editor 'replace_chunks' with one small chunk, or "
+                "file_system 'replace_lines'). A NEW file: write its first part (about 60 lines) with file_system "
+                "'write', then add the rest with 'append' (one function or class per call), always to the file's own "
+                "path (e.g. 'src/app.js', never 'src/app.js.part1').")
     token_text = f"{tokens} output tokens" if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0 else "output"
     head = (f"[Framework Notice]: Your last reply produced {token_text} but NOTHING arrived - no text and no complete tool "
             f"call ({streak} time(s) in a row) - so NOTHING was executed or saved. ")

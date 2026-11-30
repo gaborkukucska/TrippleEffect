@@ -460,10 +460,12 @@ class Settings:
         logger.info(f"Loaded OLLAMA_STREAM_TOOL_CALLS: {self.OLLAMA_STREAM_TOOL_CALLS}")
         # --- Round 5t: tool calls written as text when a proxy cuts silent native ones (src/llm_providers/text_tool_calls.py)
         # auto = after the first such cut for a server and model, on = always, off = never (native tool calls only).
-        text_mode = os.getenv("OLLAMA_TEXT_TOOL_CALLS", "auto").strip().lower()
-        self.OLLAMA_TEXT_TOOL_CALLS: str = text_mode if text_mode in ("auto", "on", "off") else "auto"
+        # Round 5v: default off - Ollama's own tool parsers (qwen3.5, ...) read a call written as text too, so it still
+        # does not stream, and the Round 5t text mode lost every call of a 2 h 35 min run (text_tool_calls.py).
+        text_mode = os.getenv("OLLAMA_TEXT_TOOL_CALLS", "off").strip().lower()
+        self.OLLAMA_TEXT_TOOL_CALLS: str = text_mode if text_mode in ("auto", "on", "off") else "off"
         if text_mode not in ("auto", "on", "off"):
-            logger.warning(f"Invalid OLLAMA_TEXT_TOOL_CALLS '{text_mode}' (auto, on or off); using auto.")
+            logger.warning(f"Invalid OLLAMA_TEXT_TOOL_CALLS '{text_mode}' (auto, on or off); using off.")
         logger.info(f"Loaded OLLAMA_TEXT_TOOL_CALLS: {self.OLLAMA_TEXT_TOOL_CALLS}")
 
         # --- Round 4b: thinking of Ollama models (auto = the model's own default, on, off) ---

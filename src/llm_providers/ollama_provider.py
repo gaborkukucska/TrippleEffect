@@ -6,6 +6,7 @@ import math
 import asyncio
 import logging
 import random
+import time
 from typing import List, Dict, Any, Optional, AsyncGenerator, Tuple
 
 from .base import BaseLLMProvider, MessageDict, ToolDict, ToolResultDict
@@ -142,7 +143,7 @@ def ollama_timing_text(data: Any) -> str:
 
 
 def log_ollama_finish(data: Any, thinking_chars: Optional[int] = None, content_chars: Optional[int] = None,
-                      thinking_text: Optional[str] = None) -> Optional[str]:
+                      thinking_text: Optional[str] = None, tool_calls: Optional[int] = None) -> Optional[str]:
     """
     Round 1x: one log line per finished Ollama reply (done_reason, token counts, thinking size). A reply cut off at the
     output limit (done_reason 'length') is logged as a WARNING. Returns the done_reason, or None. Never raises.
@@ -165,7 +166,8 @@ def log_ollama_finish(data: Any, thinking_chars: Optional[int] = None, content_c
             logger.info(f"Ollama thinking ({len(thinking_text)} chars): {excerpt}")
         text = (f"Ollama finished: done_reason={reason}, prompt_tokens={data.get('prompt_eval_count', '?')}, "
                 f"output_tokens={data.get('eval_count', '?')}, content_chars={content_chars}, "
-                f"thinking_chars={thinking_chars}, tool_calls={len(msg.get('tool_calls') or [])}"
+                f"thinking_chars={thinking_chars}, "
+                f"tool_calls={tool_calls if tool_calls is not None else len(msg.get('tool_calls') or [])}"
                 + ollama_timing_text(data))  # Round 3c
         if reason == "length":
             logger.warning(text + " -> the reply was CUT OFF at the output token limit (num_predict / per-state max_tokens).")
@@ -194,6 +196,20 @@ def finish_info_event(data: Any, reason: Optional[str], thinking_text: Optional[
     return {"type": "finish_info", "done_reason": reason, "output_tokens": data.get("eval_count"),
             "thinking_chars": len(thinking_text), "thinking_tail": thinking_tail(thinking_text),
             "prompt_tokens": data.get("prompt_eval_count"), "num_ctx": num_ctx, "num_predict": num_predict}
+
+
+# Round 5v: a silent cut after this long is a tool call too slow for the connection (a proxy's time limit), not a blip
+SILENT_CUT_SLOW_SECONDS = 60.0
+TOO_SLOW_OUTPUT_TOKENS = 2000  # what such a reply counts as: a large lost tool call (cycle_handler.lost_output_notice)
+
+
+def too_slow_finish_event(seconds: float) -> Dict[str, Any]:
+    """Round 5v: the 'finish_info' event of a native tool reply a proxy cut after `seconds` with nothing sent: a reply
+    that finished with a large output that never arrived - the agent's 'output lost' path - marked connection_cut_seconds
+    so its notice names the real cause."""
+    return {"type": "finish_info", "done_reason": "stop", "output_tokens": TOO_SLOW_OUTPUT_TOKENS, "thinking_chars": 0,
+            "thinking_tail": "", "prompt_tokens": None, "num_ctx": None, "num_predict": None,
+            "connection_cut_seconds": round(float(seconds))}
 
 
 CONTEXT_FULL_MARGIN = 16  # tokens
@@ -791,24 +807,27 @@ class OllamaProvider(BaseLLMProvider):
         **kwargs
     ) -> AsyncGenerator[Dict[str, Any], Optional[List[ToolResultDict]]]:
         """
-        Round 5t: one reply. A request with native tools whose reply a proxy cut while it was silent ("carried nothing":
-        a long tool call is sent only when complete) is retried at once with the tools written into the prompt as TEXT -
-        the reply then streams - and later tool requests to this server and model are sent that way
-        (src/llm_providers/text_tool_calls.py, OLLAMA_TEXT_TOOL_CALLS). Everything else is _stream_completion_once.
+        Round 5t: one reply. Round 5v: a request with native tools whose reply a proxy cut while it was silent ("carried
+        nothing": a tool call is sent only when it is complete) after SILENT_CUT_SLOW_SECONDS or more is returned to the
+        agent as a reply whose output was lost because it was too slow for the connection - its notice says to make the
+        call smaller (a file in parts) - instead of a connection error that retries the same too-long request (the 9B
+        run of 2026-11-29 10:13-10:35: four cuts, then failover was exhausted). OLLAMA_TEXT_TOOL_CALLS=auto / on still
+        write the tools into the prompt as text (src/llm_providers/text_tool_calls.py), but that does not help with
+        Ollama's own tool parsers - see there. Everything else is _stream_completion_once.
         """
         from contextlib import aclosing
         from src.llm_providers.text_tool_calls import (is_silent_cut, remember_text_tool_calls, text_tool_call_messages,
-                                                       text_tool_calls_mode, text_tool_calls_wanted, tool_parse_error)
+                                                       text_tool_calls_mode, text_tool_calls_wanted)
         native = bool(tools) and bool(settings.NATIVE_TOOL_CALLING_ENABLED)
         if native and text_tool_calls_wanted(self.base_url, model):
             logger.info(f"OllamaProvider: tools for '{model}' at {self.base_url} are written into the prompt as text "
-                        "(the reply streams; OLLAMA_TEXT_TOOL_CALLS).")
+                        "(OLLAMA_TEXT_TOOL_CALLS).")
             async with aclosing(self._stream_completion_once(text_tool_call_messages(messages, tools), model, temperature,
                                                              max_tokens, None, tool_choice, **kwargs)) as events:
                 async for event in events:
                     yield event
             return
-        if not native or text_tool_calls_mode() == "off":
+        if not native:
             async with aclosing(self._stream_completion_once(messages, model, temperature, max_tokens, tools, tool_choice,
                                                              **kwargs)) as events:
                 async for event in events:
@@ -816,32 +835,32 @@ class OllamaProvider(BaseLLMProvider):
             return
         # a reply with native tools comes as ONE collected reply anyway: its events are held until it is complete
         held: List[Dict[str, Any]] = []
+        started = time.monotonic()
         async with aclosing(self._stream_completion_once(messages, model, temperature, max_tokens, tools, tool_choice,
                                                          **dict(kwargs))) as events:
             async for event in events:
                 held.append(event)
         if is_silent_cut(held):
-            remember_text_tool_calls(self.base_url, model)
-            yield {"type": "status", "content": "The reply was cut before anything arrived; asking again with the tool "
-                                                "calls written as text, so the reply streams."}
-            async with aclosing(self._stream_completion_once(text_tool_call_messages(messages, tools), model, temperature,
-                                                             max_tokens, None, tool_choice, **kwargs)) as events:
-                async for event in events:
-                    yield event
-            return
-        parse_error = tool_parse_error(held)
-        if parse_error:
-            # Round 5u: Ollama could not read the tool call itself - this request is asked again as text, which the
-            # framework's own parser reads (not remembered: the next request is native again)
-            logger.warning(f"OllamaProvider: '{model}' at {self.base_url}: Ollama could not read the tool call of the reply "
-                           f"({parse_error[:160]}); asking again with the tool calls written as text.")
-            yield {"type": "status", "content": "The model server could not read the tool call; asking again with the "
-                                                "tool calls written as text."}
-            async with aclosing(self._stream_completion_once(text_tool_call_messages(messages, tools), model, temperature,
-                                                             max_tokens, None, tool_choice, **kwargs)) as events:
-                async for event in events:
-                    yield event
-            return
+            seconds = time.monotonic() - started
+            if text_tool_calls_mode() == "auto":
+                remember_text_tool_calls(self.base_url, model)
+                yield {"type": "status", "content": "The reply was cut before anything arrived; asking again with the tool "
+                                                    "calls written as text."}
+                async with aclosing(self._stream_completion_once(text_tool_call_messages(messages, tools), model,
+                                                                 temperature, max_tokens, None, tool_choice,
+                                                                 **kwargs)) as events:
+                    async for event in events:
+                        yield event
+                return
+            if seconds >= SILENT_CUT_SLOW_SECONDS:
+                logger.warning(f"OllamaProvider: '{model}' at {self.base_url}: the connection ended after {seconds:.0f} s "
+                               "before anything of the reply arrived - a tool call that takes longer than the connection "
+                               "allows (a proxy ends a request in which nothing was sent for about 100 s). Returned to the "
+                               "agent as a reply too slow for the connection: it is told to make the call smaller.")
+                yield {"type": "status", "content": "The tool call took longer than the connection to the model server "
+                                                    "allows; the agent is asked to make it smaller."}
+                yield too_slow_finish_event(seconds)
+                return
         for event in held:
             yield event
 
@@ -1200,6 +1219,11 @@ class OllamaProvider(BaseLLMProvider):
                 stream_error_obj = None
                 streamed_content_chars = 0      # Round 1z: finish statistics over all streamed chunks
                 streamed_thinking: List[str] = []
+                # Round 5v: tool calls in a streamed reply. Ollama's own tool parsers (qwen3.5, qwen3-coder, ...) read a
+                # tool call the model writes even when the request sent no tools, and send it as message.tool_calls -
+                # this loop only took 'content': 2026-11-30 18:16-20:51 every reply of the Round 5t "text tool calls"
+                # (tools=None, streamed) lost its call: 1,883 replies came back with nothing but thinking.
+                streamed_tool_calls: List[Any] = []
                 try:
                     if use_streaming_mode:
                         logger.debug("Starting streaming using response.content.iter_any()")
@@ -1247,6 +1271,9 @@ class OllamaProvider(BaseLLMProvider):
                                     if not stream_error_occurred:
                                          if isinstance(chunk_data.get("message"), dict) and chunk_data["message"].get("thinking"):
                                              streamed_thinking.append(str(chunk_data["message"]["thinking"]))
+                                         if isinstance(chunk_data.get("message"), dict) and \
+                                                isinstance(chunk_data["message"].get("tool_calls"), list):
+                                             streamed_tool_calls.extend(chunk_data["message"]["tool_calls"])
                                          if "message" in chunk_data and isinstance(chunk_data["message"], dict) and \
                                             "content" in chunk_data["message"]:
                                              content_chunk = chunk_data["message"]["content"]
@@ -1256,9 +1283,14 @@ class OllamaProvider(BaseLLMProvider):
                                                  yield {"type": "response_chunk", "content": content_chunk}
                                     if chunk_data.get("done", False):
                                         note_output_rate(f"{self.base_url}|{model}", chunk_data)  # Round 3f
+                                        if streamed_tool_calls:
+                                            logger.info(f"Ollama returned native tool_calls in a streamed reply: "
+                                                        f"{streamed_tool_calls}")
+                                            yield {"type": "native_tool_calls", "tool_calls": streamed_tool_calls}
                                         all_thinking = "".join(streamed_thinking)
                                         finish_reason = log_ollama_finish(chunk_data, thinking_chars=len(all_thinking),
-                                                                          content_chars=streamed_content_chars, thinking_text=all_thinking)
+                                                                          content_chars=streamed_content_chars, thinking_text=all_thinking,
+                                                                          tool_calls=len(streamed_tool_calls))
                                         finish_event = finish_info_event(chunk_data, finish_reason, all_thinking,
                                                                          num_ctx=valid_options.get("num_ctx"),
                                                                          num_predict=valid_options.get("num_predict"))

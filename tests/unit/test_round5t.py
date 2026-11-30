@@ -393,7 +393,7 @@ def test_settings_come_from_env_then_config_yaml_then_defaults(monkeypatch):
 def test_every_setting_is_documented():
     from src.config.settings import DECISION_SETTING_SPECS
     env_example = (REPO / ".env.example").read_text(encoding="utf-8")
-    assert "\nOLLAMA_TEXT_TOOL_CALLS=auto\n" in env_example
+    assert "\nOLLAMA_TEXT_TOOL_CALLS=off\n" in env_example                               # Round 5v: off by default
     for name, (key, default, _kind) in DECISION_SETTING_SPECS.items():
         assert f"\n# {name}=" in env_example, name
         for config in ("config.yaml", "config.yaml.example"):

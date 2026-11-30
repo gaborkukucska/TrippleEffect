@@ -1,7 +1,7 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-11-30 (v2.53, after Round 5u; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-11-30 (v2.53, after Round 5v; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
@@ -9,10 +9,17 @@
 
 ## Active Issues (October 2026)
 
+### +57. Text tool calls lost every tool call after a proxy cut (two-device run)
+- **Severity:** Critical (P0) - a regression of Round 5t
+- **Description:** 2026-11-30 17:54-20:51 (qwen3.5:4b on BigBOY through Cloudflare, tev1:0.8b on the laptop): five tasks done by 18:09; after one silent cut at 18:16:40 the server was switched to text tool calls and no later reply delivered a tool call (1,261 thinking-only, 622 empty). Ollama's qwen3.5 parser reads text calls too (ollama/ollama#19854) and, in a streamed reply, sends them as `message.tool_calls`, which the streamed path ignored.
+- **Status (Round 5v):** the streamed path collects tool calls; `OLLAMA_TEXT_TOOL_CALLS` defaults to `off`; a native tool reply cut silently after 60 s or more goes back to the agent with the advice to write in smaller parts; Round 5u's text retry of "XML syntax error" replies is removed. Decision models worked on two devices (first request timed out while loading; 7 Guardian reviews and 1 PM wake answered, none cleared at 0.9).
+- **Next step:** a run with the chat server reached over the LAN (no proxy) if possible; check `collect.py` for "too slow for the connection" and that tool calls keep arriving; collect more decision answers before tuning 0.9 / 0.15.
+- **Files:** `src/llm_providers/ollama_provider.py`, `src/llm_providers/text_tool_calls.py`, `src/agents/core.py`, `src/agents/cycle_handler.py`, `src/config/settings.py`, `collect.py`, `.env.example`, `tests/unit/test_round5v.py`
+
 ### +56. A refused `kill -9`, a sudo advice and an 8-hour wait for the user
 - **Severity:** Critical (P0)
 - **Description:** 2026-11-29 22:09 - 2026-11-30 06:32 (qwen3.5:4b on one laptop, tev1:0.8b on the same Ollama): kick-off tasks 1, 2, 3 and 5 were done by 00:09 and Task 4 at 03:39, then nearly 3 hours of port trouble around the verify task (8080 held by a user program, then old copies of the project's server on 8081). The framework named the old copy (pid 140584) and said `kill 140584`; `kill -9 140584` was refused as "every process of the group" (the guard read -9 as a target). PM1 then advised `sudo`; the Guardian's GP008 concern (critical) went to the user at 06:31:58 and the whole system waited 8 h 14 min. All 49 decision-model requests timed out (the decision model shared the chat model's GPU) and most of the chat model's reloads followed one; Ollama itself failed to read six tool calls ("XML syntax error ... unexpected EOF").
-- **Status (Round 5u):** `kill`'s signal is read as a signal; a background start blocked by an older copy that runs old code stops it (a copy with the current code is named as running); decision models are off for the run after `DECISION_MAX_FAILURES` (3) failures in a row and a shared server is named (README: a CPU-only second Ollama on one computer); a tool call Ollama could not read is asked again as text; notices about an earlier unusable reply leave the history once a reply works; `collect.py` v2.14 names every wait for the user. Details: PROJECT_PLAN.md Round 5u.
+- **Status (Round 5u):** `kill`'s signal is read as a signal; a background start blocked by an older copy that runs old code stops it (a copy with the current code is named as running); decision models are off for the run after `DECISION_MAX_FAILURES` (3) failures in a row and a shared server is named (README: a CPU-only second Ollama on one computer); a tool call Ollama could not read is asked again as text (removed in Round 5v, #57); notices about an earlier unusable reply leave the history once a reply works; `collect.py` v2.14 names every wait for the user. Details: PROJECT_PLAN.md Round 5u.
 - **Open (user's decision):** a critical concern on an AGENT-TO-AGENT message still pauses everything until the user answers, also overnight (the same pattern on 2026-10-24: a sudo / apt-get message). A possible option: after N minutes without an answer, such a message is NOT delivered (the safe outcome), its author is told, and the system resumes - off unless the user wants it.
 - **Next step:** a laptop run with the laptop block of `.env` (`OLLAMA_MAX_CTX_CAP=24576`, `OLLAMA_CONCURRENCY_LIMIT=1`) and either decision models off or on a CPU-only second Ollama; check the collect summary for "waited for the USER", "decision models switched OFF" and "asked again as text".
 - **Files:** `src/utils/kill_guard.py`, `src/tools/command_hints.py`, `src/llm_providers/decision_client.py`, `src/llm_providers/text_tool_calls.py`, `src/llm_providers/ollama_provider.py`, `src/agents/core.py`, `src/config/settings.py`, `collect.py`, `.env.example`, `config.yaml(.example)`, `tests/unit/test_round5u.py`

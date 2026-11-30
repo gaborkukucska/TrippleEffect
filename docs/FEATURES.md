@@ -25,8 +25,8 @@
     *   Automatic failover to different models/providers based on tiers (Local -> Free -> Paid).
     *   Key quarantining on persistent auth/rate limit errors.
     *   Advanced XML validation and recovery mechanisms.
-    *   A tool reply a proxy cut while it was silent is asked again with the tools as text, so it streams (`OLLAMA_TEXT_TOOL_CALLS`, Round 5t).
-    *   A tool call Ollama could not read itself ("XML syntax error ... unexpected EOF") is asked again once with the tools as text; notices about an earlier unusable reply are removed from the history once a reply works (Round 5u).
+    *   A tool reply a proxy cut while it was silent for a minute or more goes back to the agent with the advice to write the file in smaller parts (Round 5v; Round 5t's text tool calls, `OLLAMA_TEXT_TOOL_CALLS`, are off by default - Ollama's qwen parser reads them too). Tool calls in a streamed reply are collected.
+    *   Notices about an earlier unusable reply are removed from the history once a reply works (Round 5u).
 *   **Performance Tracking:** Monitors success rate and latency per model, saved to `data/model_performance_metrics.json`.
 *   **State-Driven Admin AI Workflow:** Admin AI operates based on its current state (`conversation`, `planning`).
     *   **Conversation State:** Focuses on user interaction, KB search/save, monitoring PM updates, and identifying new tasks. Uses `<request_state state='planning'>` to signal task identification.
