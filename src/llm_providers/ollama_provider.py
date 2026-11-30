@@ -798,7 +798,7 @@ class OllamaProvider(BaseLLMProvider):
         """
         from contextlib import aclosing
         from src.llm_providers.text_tool_calls import (is_silent_cut, remember_text_tool_calls, text_tool_call_messages,
-                                                       text_tool_calls_mode, text_tool_calls_wanted)
+                                                       text_tool_calls_mode, text_tool_calls_wanted, tool_parse_error)
         native = bool(tools) and bool(settings.NATIVE_TOOL_CALLING_ENABLED)
         if native and text_tool_calls_wanted(self.base_url, model):
             logger.info(f"OllamaProvider: tools for '{model}' at {self.base_url} are written into the prompt as text "
@@ -824,6 +824,19 @@ class OllamaProvider(BaseLLMProvider):
             remember_text_tool_calls(self.base_url, model)
             yield {"type": "status", "content": "The reply was cut before anything arrived; asking again with the tool "
                                                 "calls written as text, so the reply streams."}
+            async with aclosing(self._stream_completion_once(text_tool_call_messages(messages, tools), model, temperature,
+                                                             max_tokens, None, tool_choice, **kwargs)) as events:
+                async for event in events:
+                    yield event
+            return
+        parse_error = tool_parse_error(held)
+        if parse_error:
+            # Round 5u: Ollama could not read the tool call itself - this request is asked again as text, which the
+            # framework's own parser reads (not remembered: the next request is native again)
+            logger.warning(f"OllamaProvider: '{model}' at {self.base_url}: Ollama could not read the tool call of the reply "
+                           f"({parse_error[:160]}); asking again with the tool calls written as text.")
+            yield {"type": "status", "content": "The model server could not read the tool call; asking again with the "
+                                                "tool calls written as text."}
             async with aclosing(self._stream_completion_once(text_tool_call_messages(messages, tools), model, temperature,
                                                              max_tokens, None, tool_choice, **kwargs)) as events:
                 async for event in events:

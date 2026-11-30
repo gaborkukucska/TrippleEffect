@@ -16,9 +16,15 @@ way (tool_call_format.function_tag_tool_calls, Round 5h).
 
 OLLAMA_TEXT_TOOL_CALLS: auto (default) = such a request is retried at once as text, and later tool requests to that
 server and model are sent as text for the rest of the run; on = always text; off = never (the behaviour before Round 5t).
+
+Round 5u: a reply Ollama could not read itself is retried as text too - only that request. 2026-11-30 00:00-00:01 W1's
+tool call came back four times in a row as "[Ollama Error]: XML syntax error on line 18: unexpected EOF" (Ollama parses a
+qwen tool call as XML on the server, and the reply was lost); six such errors in the 8-hour run. Without native tools
+Ollama passes the reply through, and the framework's own parser reads it.
 """
 import json
 import logging
+import re
 from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -74,6 +80,27 @@ def is_silent_cut(events: Iterable[Dict[str, Any]]) -> bool:
         elif kind in ("response_chunk", "native_tool_calls"):
             return False
     return seen_cut
+
+
+# Ollama's own errors for a tool call it could not read (qwen: XML; others: JSON)
+TOOL_PARSE_ERROR_RE = re.compile(r"XML syntax error|(?:error|failed to|could not|unable to) pars\w*\s+(?:the\s+)?tool[ _]?call|"
+                                 r"invalid tool[ _]?call", re.IGNORECASE)
+
+
+def tool_parse_error(events: Iterable[Dict[str, Any]]) -> Optional[str]:
+    """Round 5u: Ollama's error text when the events of a reply are only its failure to read the tool call the model
+    wrote (nothing of the reply arrived), else None."""
+    found: Optional[str] = None
+    for event in events or []:
+        kind = event.get("type") if isinstance(event, dict) else None
+        if kind == "error":
+            content = str(event.get("content") or "")
+            if not TOOL_PARSE_ERROR_RE.search(content):
+                return None
+            found = found or content
+        elif kind in ("response_chunk", "native_tool_calls"):
+            return None
+    return found
 
 
 def _function_of(tool: Any) -> Dict[str, Any]:

@@ -12,7 +12,9 @@ and the summary names framework files that do not compile and framework checks t
 credential headers in the log (a Cloudflare Access secret, a bearer key, Set-Cookie) and the .env values of keys, tokens
 and secrets are redacted in every exported log file; the summary lists the times the run was frozen - the framework's
 "Host sleep detected" warnings and every 10 minutes or more without a log entry; v2.13: what the decision model did
-(Guardian reviews cleared / sent on, PM wakes skipped / allowed, failures) and servers switched to text tool calls)
+(Guardian reviews cleared / sent on, PM wakes skipped / allowed, failures) and servers switched to text tool calls;
+v2.14: decision models switched off for the run, a decision server shared with the chat model, tool calls Ollama could
+not read that were asked again as text, and every time the whole system waited for the user's decision - and how long)
 
 Run from the TrippleEffect repository root:   python3 collect.py
 Output directory: ~/Desktop/te_session_data     (change with --dest)
@@ -1371,6 +1373,50 @@ DECISION_LINE_KINDS = (
     ("states too long for the decision model", re.compile(r"^Decision model: the (?:state|request) for")),
 )
 TEXT_TOOL_CALLS_RE = re.compile(r"Tool requests to it are sent as TEXT tool calls from now on")
+# v2.14 (Round 5u)
+DECISION_LINE_KINDS += (
+    ("decision models switched OFF for the run (too many failures in a row)",
+     re.compile(r"decision models are OFF for the rest of this run")),
+    ("decision server is also the chat model's server", re.compile(r"^Decision model server \S+ is also the chat model's")),
+    ("tool calls Ollama could not read, asked again as text", re.compile(r"Ollama could not read the tool call of the reply")),
+)
+
+
+USER_PAUSE_RE = re.compile(r"^CGEscalation: SYSTEM PAUSED - the user decides concern '([^']+)' on (.+?)\.?$")
+_CYCLE_START_RE = re.compile(r"^Agent \S+ starting processing")
+
+
+def user_pauses(entries: List[Entry]) -> List[str]:
+    """v2.14: every time the whole system paused for the user's decision on a Guardian concern, and how long it waited
+    (until the next agent cycle started, or the end of the log)."""
+    found: List[str] = []
+    pending: Optional[Tuple[str, str, str]] = None   # (stamp, concern, what)
+
+    def minutes(start: str, end: str) -> str:
+        try:
+            a = datetime.datetime.strptime(start[:19], "%Y-%m-%d %H:%M:%S")
+            b = datetime.datetime.strptime(end[:19], "%Y-%m-%d %H:%M:%S")
+            total = int((b - a).total_seconds() // 60)
+            return f"{total // 60} h {total % 60} min" if total >= 60 else f"{total} min"
+        except ValueError:
+            return "?"
+    last_stamp = ""
+    for e in entries:
+        if HEADER_RE.match(e.header):
+            last_stamp = e.stamp
+        match = USER_PAUSE_RE.match(e.msg)
+        if match:
+            if pending is None:
+                pending = (e.stamp, match.group(1), match.group(2))
+            continue
+        if pending is not None and _CYCLE_START_RE.match(e.msg):
+            found.append(f"{pending[0][11:19]}  concern '{pending[1]}' on {pending[2]}: the system waited "
+                         f"{minutes(pending[0], e.stamp)} for the user")
+            pending = None
+    if pending is not None:
+        found.append(f"{pending[0][11:19]}  concern '{pending[1]}' on {pending[2]}: STILL waiting for the user when the log "
+                     f"ends ({minutes(pending[0], last_stamp)} - nothing ran in that time)")
+    return found
 
 
 def decision_summary(entries: List[Entry]) -> List[str]:
@@ -1604,6 +1650,11 @@ def main() -> int:
             summary.append(f"WARNING: the run was frozen {len(gaps)} time(s) (host sleep or a stopped process) - not a "
                            "framework hang:")
             summary.extend("  " + line for line in gaps[:20])
+        pauses = user_pauses(entries)  # v2.14
+        if pauses:
+            summary.append(f"WARNING: the whole system waited for the USER {len(pauses)} time(s) (a Guardian concern only "
+                           "the user can decide):")
+            summary.extend("  " + line for line in pauses[:20])
         decisions = decision_summary(entries)  # v2.13
         if decisions:
             summary.append("Decision models / text tool calls (Round 5t):")

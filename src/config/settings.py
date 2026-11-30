@@ -130,6 +130,8 @@ DECISION_SETTING_SPECS: Dict[str, Tuple[str, Any, str]] = {
     "DECISION_PM_WAKE_ENABLED": ("pm_wake_enabled", True, "bool"),
     "DECISION_PM_SKIP_THRESHOLD": ("pm_skip_threshold", 0.15, "probability"),
     "DECISION_PM_MAX_SKIP_SECONDS": ("pm_max_skip_seconds", 600.0, "seconds"),
+    # Round 5u: after this many failures in a row decision models are off for the rest of the run (0 = keep trying)
+    "DECISION_MAX_FAILURES": ("max_failures", 3, "limit"),
 }
 
 
@@ -152,7 +154,9 @@ def _decision_value(name: str, raw: Any, default: Any, kind: str) -> Any:
             raise ValueError(raw)
         if kind in ("seconds", "count") and value <= 0:
             raise ValueError(raw)
-        return int(value) if kind == "count" else value
+        if kind == "limit" and (value < 0 or value != int(value)):
+            raise ValueError(raw)
+        return int(value) if kind in ("count", "limit") else value
     except (TypeError, ValueError):
         logger.warning(f"Invalid {name} value {raw!r}; using {default!r}.")
         return default

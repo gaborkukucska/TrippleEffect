@@ -192,6 +192,39 @@ def _port_pids(port: int, processes: Dict[int, Dict[str, Any]]) -> List[int]:
     return hits
 
 
+def kill_targets(words: List[str]) -> List[int]:
+    """
+    Round 5u: the pids (and groups: 0 / negative numbers) `kill` with these words is sent to - not its signal. 2026-11-30
+    06:17 and 06:27 `kill -9 140584` (the very pid the framework's note named as the project's own copy holding the port)
+    was refused as "every process of the group / of the user (`kill -9`)": the signal -9 was read as the target -9. kill
+    takes its options first: one signal (-9, -KILL, -SIGTERM, -s SIG, -n NUM, --signal SIG), -l / -L lists signals and
+    stops nothing; after the first other word, or after `--`, every word is a target (`kill -9 -1` still reaches every
+    process, `kill -- -1234` the group 1234).
+    """
+    found: List[int] = []
+    options_done = signal_given = skip_next = False
+    for word in words[1:]:
+        if skip_next:
+            skip_next = False
+            continue
+        if not options_done:
+            if word == "--":
+                options_done = True
+                continue
+            if word in ("-l", "-L", "--list", "--table"):
+                return []
+            if word in ("-s", "-n", "--signal"):
+                signal_given = skip_next = True
+                continue
+            if not signal_given and re.fullmatch(r"-(?:\d+|[A-Za-z][A-Za-z0-9+-]*)", word):
+                signal_given = True
+                continue
+            options_done = True
+        if re.fullmatch(r"-?\d+", word):
+            found.append(int(word))
+    return found
+
+
 def targets(command: str, processes: Dict[int, Dict[str, Any]]) -> Tuple[List[int], List[str]]:
     """(the pids the command's stop commands would reach, the stop commands) - see the module docstring."""
     text = str(command or "")
@@ -225,14 +258,7 @@ def targets(command: str, processes: Dict[int, Dict[str, Any]]) -> Tuple[List[in
                 elif head == "killall":
                     hits = _killall_matches(words, processes)
                 elif head == "kill":
-                    hits = []
-                    for word in words[1:]:
-                        if re.fullmatch(r"-?\d+", word):
-                            number = int(word)
-                            if number <= 0:
-                                hits.append(number)  # kill 0 / kill -1: a whole group / every process
-                            elif number in processes:
-                                hits.append(number)
+                    hits = [number for number in kill_targets(words) if number <= 0 or number in processes]
                 elif head in ("fuser", "lsof") and stops:
                     hits = []
                     for match in _PORT_RE.finditer(" " + " ".join(words[1:])):

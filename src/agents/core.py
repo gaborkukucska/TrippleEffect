@@ -214,6 +214,37 @@ def mark_malformed_reply(agent: Any, kind: str, detail: str) -> bool:
     return True
 
 
+# Round 5u: the notices about ONE unusable reply (cycle_handler: cut_off_reply_notice, malformed_reply_notice,
+# lost_output_notice, thinking_only_notice, context_full_notice). They stayed in the history after the agent had recovered:
+# 2026-11-30 00:01-00:39 W1's "[Framework Notice]: Your last reply was unusable (4 time(s) in a row) ..." was sent again
+# with each of its next 17 requests, and with them the advice for a reply it no longer had.
+STALE_REPLY_NOTICE_HEADS = (
+    "[Framework Notice]: Your last reply was unusable", "[Framework Notice]: Your last reply was CUT OFF",
+    "[Framework Notice]: Your last reply THOUGHT until", "[Framework Notice]: Your last reply produced",
+    "[Framework Notice]: Your last reply contained ONLY thinking", "[Framework Notice]: Your context window was FULL",
+)
+
+
+def drop_stale_reply_notices(agent: Any) -> int:
+    """Removes the notices about earlier unusable replies from the agent's history (after a reply that worked); the
+    number removed. Never raises."""
+    try:
+        history = getattr(agent, "message_history", None)
+        if not isinstance(history, list):
+            return 0
+        kept = [m for m in history if not (isinstance(m, dict) and m.get("role") == "system"
+                                           and str(m.get("content") or "").startswith(STALE_REPLY_NOTICE_HEADS))]
+        removed = len(history) - len(kept)
+        if removed:
+            history[:] = kept
+            logger.info(f"Agent {getattr(agent, 'agent_id', '?')}: its reply worked - {removed} notice(s) about earlier "
+                        "unusable replies removed from its history.")
+        return removed
+    except Exception as err:
+        logger.debug(f"drop_stale_reply_notices failed: {err}")
+        return 0
+
+
 def excused_unusable_reply(agent: Any) -> bool:
     """
     Round 2x: True if the agent's last reply was unusable for a reason that is not the agent going silent, and it is at
@@ -687,6 +718,8 @@ class Agent:
                     self._consecutive_unusable_replies = getattr(self, '_consecutive_unusable_replies', 0) + 1
                 else:
                     self._consecutive_unusable_replies = 0
+                    if native_tool_calls_received or complete_assistant_response.strip():
+                        drop_stale_reply_notices(self)  # Round 5u: this reply worked - the notices about earlier ones go
             # Round 2h: a reply that only thought (no text, no tool call) is retried without thinking on every path - the
             # pm_startup kick-off retry too (PM1 thought 15,737 chars and wrote nothing, 2026-10-19 21:10-21:25)
             # Round 2x: not a reply whose output was lost - it did more than think; its tool call was dropped

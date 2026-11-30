@@ -158,8 +158,15 @@ def _port_in_use_text(workspace: Path, command: str, output: str) -> str:
     pid = port_owner_pid(port, workspace)
     if pid:
         import time as _time
+        from src.utils.program_run_check import STALE_COPY_MARGIN_SECONDS, newest_program_change
         started = process_start_time(pid)
         when = f", started at {_time.strftime('%H:%M:%S', _time.localtime(started))}" if started else ""
+        if started and newest_program_change(workspace) <= started + STALE_COPY_MARGIN_SECONDS:
+            # Round 5u: no program file changed since it started - it IS the current program
+            return (f"\nPort {port} is held by a copy of THIS project's program that still runs (pid {pid}{when}) - and no "
+                    "program file of the project changed since it started, so it runs the CURRENT code: the program IS "
+                    f"running. Do not start it again; use the running one (e.g. `curl -s http://localhost:{port}/`). Only "
+                    f"to restart it: `kill {pid}`, then start it again.")
         return (f"\nPort {port} is held by a copy of THIS project's program that still runs (pid {pid}{when}) - it runs the "
                 f"code as it was when it started. Stop it with `kill {pid}`, then start the program again (and check that "
                 "this result says it keeps running).")
@@ -202,7 +209,16 @@ async def background_start_note(workspace: Optional[Path], log_rel: Optional[str
         elif _ADDRESS_IN_USE_RE.search(text):
             # Round 5s: a program an agent left running in an EARLIER run holds the port - the framework stops it
             from src.utils.orphans import free_port_from_orphan
-            freed = await free_port_from_orphan(_started_port(Path(workspace), command, text))
+            port = _started_port(Path(workspace), command, text)
+            freed = await free_port_from_orphan(port)
+            if not freed:
+                # Round 5u: a copy started in THIS run that runs OLD code - stopped as the run check does (2026-11-30
+                # 06:05 the note told W2 "Stop it with `kill 140584`"; W2 was in worker_report and could not, the PM's
+                # `kill -9 140584` was refused, and its next advice - sudo - paused the system for 8 hours)
+                from src.utils.program_run_check import stop_stale_copy
+                freed = await stop_stale_copy(port, Path(workspace))
+                if freed:
+                    freed = freed.replace("a copy of the program", "copy of the program", 1) + " - the port is free now"
             if freed:
                 note += f"\nThe {freed}. Start the program again now (with ' &' at the end)."
             else:

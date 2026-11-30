@@ -21,6 +21,12 @@ Ollama. Credentials of Round 5q are sent only to servers listed in OLLAMA_API_UR
 
 After a failure the client waits DECISION_RETRY_AFTER_SECONDS before it asks that server again (one warning each time),
 so a missing decision server costs one timeout, not one per decision. Never raises.
+
+Round 5u: after DECISION_MAX_FAILURES failures in a row (default 3; 0 = keep trying) decision models are OFF for the rest
+of the run. 2026-11-29 22:21 - 2026-11-30 06:29 (one laptop, 6 GB of VRAM, tev1:0.8b on the same Ollama as the chat
+model): all 49 requests timed out - Ollama loads a second model only when the first is idle, and two agents kept the 4B
+busy - and 27 of the chat model's 35 reloads came within 4 minutes after one of them (loading the decision model pushed
+the chat model out). A decision server that is also a chat server is named once, when the client is first made.
 """
 import asyncio
 import json
@@ -34,6 +40,7 @@ logger = logging.getLogger(__name__)
 SYSTEMONE_PATH = "/v1/systemone"
 LOCAL_TEXT_LIMIT_BYTES = 64 * 1024
 DECISION_RETRY_AFTER_SECONDS = 120.0
+DEFAULT_DECISION_MAX_FAILURES = 3
 # Decision models are not chat models: they are kept out of the models an agent can be given (model_registry)
 DECISION_MODEL_FAMILIES = ("nimble", "tev1", "openjev", "tinyjev", "jev-lite", "jev")
 DECISION_CAPABILITIES = ("systemone", "decision")
@@ -82,6 +89,30 @@ def decision_server_url() -> str:
     return url[:-3] if url.endswith("/v1") else url
 
 
+def _server_key(url: Any) -> str:
+    """A server URL compared loosely: no scheme case, no trailing slash or /v1, localhost == 127.0.0.1."""
+    text = str(url or "").strip().lower().rstrip("/")
+    text = text[:-3] if text.endswith("/v1") else text
+    return text.replace("://127.0.0.1", "://localhost").replace("://0.0.0.0", "://localhost")
+
+
+def shares_chat_server(url: Any) -> bool:
+    """Round 5u: True when the decision server is also a chat model server (OLLAMA_API_URLS, else the local Ollama)."""
+    try:
+        s = decision_settings()
+        chat = list(getattr(s, "OLLAMA_API_URLS", []) or []) or ["http://localhost:11434"]
+        return _server_key(url) in {_server_key(u) for u in chat}
+    except Exception:
+        return False
+
+
+SHARED_SERVER_ADVICE = (
+    "Ollama runs a second model only beside an idle first one when both fit into the GPU: a decision request waits until "
+    "the chat model is idle (usually longer than DECISION_TIMEOUT_SECONDS) and loading the decision model can unload the "
+    "chat model. Give the decision model its own Ollama - a second device, or a second Ollama on this computer that runs on "
+    "the CPU (README: 'Decision models') - or switch decision models off (DECISION_MODELS_ENABLED=false).")
+
+
 def is_decision_model(name: Any, capabilities: Optional[Iterable[str]] = None) -> bool:
     """True for a model that answers /v1/systemone questions and writes no text: the configured DECISION_MODEL, a known
     decision model family (nimble, tev1, openjev, ...), or one whose Ollama capabilities say so."""
@@ -105,20 +136,36 @@ def is_decision_model(name: Any, capabilities: Optional[Iterable[str]] = None) -
 class DecisionClient:
     """One decision server and model."""
 
-    def __init__(self, base_url: str, model: str, timeout: float):
+    def __init__(self, base_url: str, model: str, timeout: float, max_failures: int = DEFAULT_DECISION_MAX_FAILURES):
         self.base_url = str(base_url).rstrip("/")
         self.model = str(model)
         self.timeout = float(timeout)
+        self.max_failures = max(0, int(max_failures))
         self._unavailable_until = 0.0
+        self._failures_in_a_row = 0
+        self.given_up = False
 
     def available(self) -> bool:
-        return time.monotonic() >= self._unavailable_until
+        return not self.given_up and time.monotonic() >= self._unavailable_until
 
     def _fail(self, why: str) -> None:
         self._unavailable_until = time.monotonic() + DECISION_RETRY_AFTER_SECONDS
+        self._failures_in_a_row += 1
         note("unavailable")
+        shared = shares_chat_server(self.base_url)
+        if self.max_failures and self._failures_in_a_row >= self.max_failures:
+            # Round 5u: a server that failed this often in a row is not asked again in this run
+            self.given_up = True
+            note("given_up")
+            logger.warning(f"Decision model: '{self.model}' at {self.base_url} not usable ({why}) - {self._failures_in_a_row} "
+                           f"failures in a row (DECISION_MAX_FAILURES={self.max_failures}): decision models are OFF for the "
+                           f"rest of this run; the chat model decides." + (f" {self.base_url} is also the chat model's "
+                           f"server: {SHARED_SERVER_ADVICE}" if shared else ""))
+            return
         logger.warning(f"Decision model: '{self.model}' at {self.base_url} not usable ({why}); the chat model decides, and "
-                       f"the decision server is asked again in {DECISION_RETRY_AFTER_SECONDS:g} s.")
+                       f"the decision server is asked again in {DECISION_RETRY_AFTER_SECONDS:g} s"
+                       + (f" (failure {self._failures_in_a_row} of {self.max_failures} in a row before decision models are "
+                          "switched off for this run)." if self.max_failures else "."))
 
     async def noul(self, name: str, state: Any, instructions: str, criteria: Optional[Dict[str, str]] = None,
                    max_state_chars: Optional[int] = None) -> Optional[float]:
@@ -160,6 +207,7 @@ class DecisionClient:
                 self._fail(f"the answer had no probability: {text[:200]}")
                 return None
             logger.debug(f"Decision model: '{name}' = {float(value):.3f} in {time.monotonic() - started:.2f} s")
+            self._failures_in_a_row = 0
             return float(value)
         except asyncio.CancelledError:
             raise
@@ -201,10 +249,21 @@ def decision_client() -> Optional[DecisionClient]:
     s = decision_settings()
     url, model = decision_server_url(), str(getattr(s, "DECISION_MODEL", "") or "").strip()
     timeout = float(getattr(s, "DECISION_TIMEOUT_SECONDS", 10.0) or 10.0)
+    try:
+        max_failures = int(getattr(s, "DECISION_MAX_FAILURES", DEFAULT_DECISION_MAX_FAILURES))
+    except (TypeError, ValueError):
+        max_failures = DEFAULT_DECISION_MAX_FAILURES
     if not model:
         return None
-    if _CLIENT is None or (_CLIENT.base_url, _CLIENT.model, _CLIENT.timeout) != (url, model, timeout):
-        _CLIENT = DecisionClient(url, model, timeout)
+    if _CLIENT is None or (_CLIENT.base_url, _CLIENT.model, _CLIENT.timeout, _CLIENT.max_failures) != \
+            (url, model, timeout, max(0, max_failures)):
+        _CLIENT = DecisionClient(url, model, timeout, max_failures)
+        # Round 5u: said here - the settings are read before the log is set up, so their line never reached the log
+        limit = (f"off for the run after {max_failures} failures in a row" if max_failures > 0 else
+                 "never switched off by failures")
+        logger.info(f"Decision models ON: '{model}' at {url} (timeout {timeout:g} s, {limit}).")
+        if shares_chat_server(url):
+            logger.warning(f"Decision model server {url} is also the chat model's server. {SHARED_SERVER_ADVICE}")
     return _CLIENT
 
 

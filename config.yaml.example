@@ -135,7 +135,8 @@ agents:
 decision_models:
   enabled: false                 # THE SWITCH - false: decision models are not used at all
   url: ""                        # its server, e.g. "http://192.168.1.20:11434" (a second device); empty = the first
-                                 # OLLAMA_API_URLS server (else the local Ollama)
+                                 # OLLAMA_API_URLS server (else the local Ollama). Not the chat model's own Ollama when
+                                 # its GPU is full - on one computer: a second, CPU-only Ollama (README, Decision models)
   model: "tev1:0.8b"             # tev1:0.8b (0.8B, fine on a CPU), tev1 (4B), nimble (9B)
   timeout_seconds: 10            # no answer in time = the chat model decides (the server is asked again 2 min later)
   max_state_chars: 12000         # longer texts go to the chat model: the input must fit the decision model's context
@@ -145,3 +146,4 @@ decision_models:
   pm_wake_enabled: true          # the PM wake gate (pm_manage and pm_standby)
   pm_skip_threshold: 0.15        # a wake is skipped at this probability of "the PM must act now" or less
   pm_max_skip_seconds: 600       # after this long of skipped wakes the PM is woken anyway
+  max_failures: 3                # Round 5u: off for the rest of the run after this many failures in a row (0 = keep trying)

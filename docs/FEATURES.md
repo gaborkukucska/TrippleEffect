@@ -18,7 +18,7 @@
     *   Dynamic discovery of providers/models (vLLM, Ollama, OpenRouter, OpenAI).
     *   Filtering based on `MODEL_TIER` (.env: `FREE` or `ALL`).
     *   Automatic model selection for Admin AI and dynamic agents, now prioritizing: Tier -> Model Size (parameter count, larger preferred) -> Performance Score -> ID. `num_parameters` are discovered for some providers (e.g., OpenRouter, vLLM, Ollama).
-*   **Decision Models (Round 5t):** optional small "System One" models (Ollama 0.35+: `tev1:0.8b`, `tev1`, `nimble`) answer narrow yes / no questions in one short request on their own server (e.g. a second device): the Constitutional Guardian's review of a message (a confident "keeps the principles" is `<OK/>` without a chat reply) and whether a PM woken only because a worker waits must act now (a confident "no" skips the wake). Unsure or unavailable: the chat model decides. Off by default (`DECISION_MODELS_ENABLED`, or `decision_models:` in `config.yaml`).
+*   **Decision Models (Round 5t):** optional small "System One" models (Ollama 0.35+: `tev1:0.8b`, `tev1`, `nimble`) answer narrow yes / no questions in one short request on their own server (e.g. a second device): the Constitutional Guardian's review of a message (a confident "keeps the principles" is `<OK/>` without a chat reply) and whether a PM woken only because a worker waits must act now (a confident "no" skips the wake). Unsure or unavailable: the chat model decides. Off by default (`DECISION_MODELS_ENABLED`, or `decision_models:` in `config.yaml`). After `DECISION_MAX_FAILURES` (3) failures in a row they are off for the rest of the run, and a decision server that is also the chat model's server is named (Round 5u; on one computer use a CPU-only second Ollama - README).
 *   **Robust Error Handling:**
     *   Automatic retries for transient LLM API errors.
     *   Multi-key support and key cycling for providers (`PROVIDER_API_KEY_N` in `.env`).
@@ -26,6 +26,7 @@
     *   Key quarantining on persistent auth/rate limit errors.
     *   Advanced XML validation and recovery mechanisms.
     *   A tool reply a proxy cut while it was silent is asked again with the tools as text, so it streams (`OLLAMA_TEXT_TOOL_CALLS`, Round 5t).
+    *   A tool call Ollama could not read itself ("XML syntax error ... unexpected EOF") is asked again once with the tools as text; notices about an earlier unusable reply are removed from the history once a reply works (Round 5u).
 *   **Performance Tracking:** Monitors success rate and latency per model, saved to `data/model_performance_metrics.json`.
 *   **State-Driven Admin AI Workflow:** Admin AI operates based on its current state (`conversation`, `planning`).
     *   **Conversation State:** Focuses on user interaction, KB search/save, monitoring PM updates, and identifying new tasks. Uses `<request_state state='planning'>` to signal task identification.
