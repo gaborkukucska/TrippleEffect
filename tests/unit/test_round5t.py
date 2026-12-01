@@ -396,9 +396,11 @@ def test_every_setting_is_documented():
     assert "\nOLLAMA_TEXT_TOOL_CALLS=off\n" in env_example                               # Round 5v: off by default
     for name, (key, default, _kind) in DECISION_SETTING_SPECS.items():
         assert f"\n# {name}=" in env_example, name
-        for config in ("config.yaml", "config.yaml.example"):
-            section = yaml.safe_load((REPO / config).read_text(encoding="utf-8"))["decision_models"]
-            assert section[key] == default, (config, key)
+        example = yaml.safe_load((REPO / "config.yaml.example").read_text(encoding="utf-8"))["decision_models"]
+        assert example[key] == default, ("config.yaml.example", key)
+        # Round 5w: config.yaml is the developer's own (e.g. url: "http://localhost:11434") - it only has to have the key
+        if (REPO / "config.yaml").is_file():
+            assert key in yaml.safe_load((REPO / "config.yaml").read_text(encoding="utf-8"))["decision_models"], key
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "DECISION_MODELS_ENABLED" in readme and "OLLAMA_TEXT_TOOL_CALLS" in readme
 

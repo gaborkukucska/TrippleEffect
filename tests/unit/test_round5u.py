@@ -284,8 +284,9 @@ def test_the_failure_limit_setting(monkeypatch):
         assert _decision_value("DECISION_MAX_FAILURES", "2.5", 3, "limit") == 3
     env_example = (REPO / ".env.example").read_text(encoding="utf-8")
     assert "\n# DECISION_MAX_FAILURES=3\n" in env_example
-    for config in ("config.yaml", "config.yaml.example"):
-        assert yaml.safe_load((REPO / config).read_text(encoding="utf-8"))["decision_models"]["max_failures"] == 3
+    assert yaml.safe_load((REPO / "config.yaml.example").read_text(encoding="utf-8"))["decision_models"]["max_failures"] == 3
+    if (REPO / "config.yaml").is_file():  # Round 5w: the developer's own file - only the key
+        assert "max_failures" in yaml.safe_load((REPO / "config.yaml").read_text(encoding="utf-8"))["decision_models"]
 
 
 # ============================================================================================ 5. stale notices
