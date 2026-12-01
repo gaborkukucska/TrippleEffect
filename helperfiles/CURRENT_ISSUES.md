@@ -1,13 +1,20 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-11-30 (v2.53, after Round 5v; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-12-01 (v2.53, after Round 5w; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +58. A page in src/ui/ counted as not sent; a script the browser could not load passed every check
+- **Severity:** High (P1)
+- **Description:** 2026-12-01 15:00-15:21 W1's Kick-off Task 1 was refused 8 times with "`src/ui/index.html` ... NO server file of the project sends this page" although src/server/server.js sent src/ui/ (`express.static(path.join(__dirname, '..', 'ui'))`): only the page's first folder was looked for. The page's `<script src="../client/client.js">` resolves to /client/client.js in a browser, which the server did not send (404): no check noticed.
+- **Status (Round 5w):** the page's own folder and folder path count (`page_folder_names`); the run check fetches the page's script / style files as a browser does and names those the server does not send. In this run no reply was cut (the longest took 34 s; the Ollama server's own keep-alive relay, outside this repository, was not yet tested by a long silence).
+- **Next step:** check that the next refusals name the 404 script instead of the page; watch for a reply over 125 s (no "carried nothing").
+- **Files:** `src/utils/product_check.py`, `src/utils/program_run_check.py`, `tests/unit/test_round5w.py`
 
 ### +57. Text tool calls lost every tool call after a proxy cut (two-device run)
 - **Severity:** Critical (P0) - a regression of Round 5t

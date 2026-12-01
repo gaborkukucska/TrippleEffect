@@ -160,10 +160,10 @@ def unused_modules(workspace: Any, limit: int = 4) -> List[Tuple[str, List[str],
                 continue
             if any(other != rel and _mentions(text, rel) for other, text in program.items()):
                 continue
-            # a server that sends the files of a folder uses every file in it
-            folder = PurePosixPath(rel).parts[0] if len(PurePosixPath(rel).parts) > 1 else ""
-            if folder and any(_STATIC_SERVE_RE.search(text) and re.search(r"""['"`/]""" + re.escape(folder) + r"""['"`/]""", text)
-                              for other, text in program.items() if other != rel and other.endswith(_JS + _PY)):
+            # a server that sends the files of a folder uses every file in it (Round 5w: also a folder named by its own
+            # name or path - src/ui/ served as path.join(__dirname, '..', 'ui') - see page_folder_names)
+            if any(_STATIC_SERVE_RE.search(text) and _names_page_folder(text, rel)
+                   for other, text in program.items() if other != rel and other.endswith(_JS + _PY)):
                 continue
             names: List[str] = []
             try:
@@ -476,6 +476,24 @@ def counts_as_server_file(rel: str, source: str, entry_file: Optional[str], brow
     return rel.endswith(_PY) or bool(_NODE_SERVER_MODULE_RE.search(source or ""))
 
 
+def page_folder_names(page: str) -> List[str]:
+    """
+    Round 5w: the names a server's static-file code may give the folder of `page`: its first folder (`public` of
+    public/game/index.html), its own folder (`ui` of src/ui/index.html) and its whole folder path (`src/ui`). Only the
+    first was looked for: 2026-12-01 15:00-15:21 W1's Kick-off Task 1 was refused 8 times with "`src/ui/index.html` ...
+    NO server file of the project sends this page" while src/server/server.js served it with
+    `express.static(path.join(__dirname, '..', 'ui'))`.
+    """
+    parent = PurePosixPath(page).parent
+    if not parent.parts:
+        return []
+    return list(dict.fromkeys([parent.parts[0], parent.name, parent.as_posix()]))
+
+
+def _names_page_folder(source: str, page: str) -> bool:
+    return any(re.search(r"""['"`/]""" + re.escape(name) + r"""['"`/]""", source) for name in page_folder_names(page))
+
+
 def page_server_problems(workspace: Any) -> List[str]:
     """A page that asks a server for something (fetch('/...'), a WebSocket) while no server of the project sends that
     page, and the request paths that no server file answers."""
@@ -503,8 +521,7 @@ def page_server_problems(workspace: Any) -> List[str]:
                 continue
             folder = PurePosixPath(page).parts[0] if len(PurePosixPath(page).parts) > 1 else ""
             name = PurePosixPath(page).name
-            served = any(name in source or (folder and _STATIC_SERVE_RE.search(source)
-                                            and re.search(r"""['"`/]""" + re.escape(folder) + r"""['"`/]""", source))
+            served = any(name in source or (_STATIC_SERVE_RE.search(source) and _names_page_folder(source, page))
                          for source in servers.values())
             needs = ", ".join(([f"fetch('{paths[0]}')"] if paths else []) + (["a WebSocket"] if wants_socket else []))
             if not served:

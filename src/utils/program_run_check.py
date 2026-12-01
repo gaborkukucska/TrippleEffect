@@ -339,8 +339,9 @@ def _dechunked(body: str) -> str:
 SILENT_ANSWER: Tuple[int, str, str] = (-1, "", "")
 
 
-async def _http_probe(port: int) -> Optional[Tuple[int, str, str]]:
-    """(status, content type, first characters of the body) of GET http://127.0.0.1:port/, or None if nothing answered.
+async def _http_probe(port: int, path: str = "/") -> Optional[Tuple[int, str, str]]:
+    """(status, content type, first characters of the body) of GET http://127.0.0.1:port/ (Round 5w: or `path`), or
+    None if nothing answered.
     Round 5i: an answer that is not HTTP at all (a raw socket server's JSON) is (0, '', its first characters) - until then it
     was None, "nothing answered", and the run check passed a server no browser can open.
     Round 5r: a server that accepts the connection and sends NOTHING is SILENT_ANSWER (-1, '', ''), not None: 2026-11-28
@@ -352,7 +353,7 @@ async def _http_probe(port: int) -> Optional[Tuple[int, str, str]]:
         return None
     try:
         try:
-            writer.write(f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n".encode())
+            writer.write(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n".encode())
             await writer.drain()
         except OSError:
             pass  # Round 5i: a socket server may have sent its answer and closed before the request was written
@@ -390,6 +391,82 @@ async def _http_probe(port: int) -> Optional[Tuple[int, str, str]]:
             writer.close()
         except Exception:
             pass
+
+
+_STYLESHEET_RE = re.compile(r"""<link\b(?=[^>]*\brel\s*=\s*["']?stylesheet)[^>]*\bhref\s*=\s*(["'])(.*?)\1""", re.IGNORECASE)
+
+
+def served_page(root: Any, pages: List[str], body_start: str) -> Optional[str]:
+    """Round 5w: the page of the project the server sent for GET / (its text starts like the answer), else None."""
+    wanted = " ".join(str(body_start or "").split())[:60]
+    if not wanted:
+        return None
+    for page in pages:
+        if " ".join(_read(Path(root) / page).split()).startswith(wanted):
+            return page
+    return None
+
+
+def page_asset_paths(root: Any, page: str) -> List[Tuple[str, str]]:
+    """
+    Round 5w: (the address as the page writes it, the path a browser asks the server for) of the local <script src> and
+    stylesheet files of `page` that the project has, when the server sends the page for GET /. A browser resolves them against the PAGE's address,
+    not the page's folder in the project: 2026-12-01 src/ui/index.html loaded `../client/client.js`, the server sent
+    src/ui/ for GET / - so the browser asked for /client/client.js, which the server did not have (404), and the game
+    could not run, while every file existed.
+    """
+    from urllib.parse import urljoin, urlsplit
+    from src.utils.product_check import _SCRIPT_TAG_RE
+    text = _read(Path(root) / page)
+    specs = [m.group(3) for m in _SCRIPT_TAG_RE.finditer(text)] + [m.group(2) for m in _STYLESHEET_RE.finditer(text)]
+    found: List[Tuple[str, str]] = []
+    for spec in specs:
+        spec = spec.split("#")[0].strip()
+        if not spec or re.match(r"^(?:[a-z][a-z0-9+.-]*:|//)", spec, re.IGNORECASE) or "{" in spec or "$" in spec:
+            continue  # another site, data: / javascript:, or a template
+        local = spec.split("?")[0]
+        page_dir = (Path(root) / page).parent
+        candidates = [page_dir / local.lstrip("/"), Path(root) / "public" / local.lstrip("/"), Path(root) / local.lstrip("/")] \
+            if local.startswith("/") else [page_dir / local]
+        if not any(candidate.is_file() for candidate in candidates):
+            continue  # a file the project does not have: its own problem (project_links_check), not the server's
+        parts = urlsplit(urljoin("http://localhost/", spec))
+        path = parts.path + (f"?{parts.query}" if parts.query else "")
+        if path and (spec, path) not in found:
+            found.append((spec, path))
+    return found[:8]
+
+
+async def missing_page_assets(port: int, root: Any, page: str) -> List[Tuple[str, str, Optional[int]]]:
+    """Round 5w: (address in the page, path asked for, status or None) of the page's files the server does not send."""
+    missing: List[Tuple[str, str, Optional[int]]] = []
+    for spec, path in page_asset_paths(root, page):
+        answer = await _http_probe(port, path)
+        if answer is not None and answer[0] >= 400:  # an HTTP error; nothing / a stopped server / a redirect: not judged
+            missing.append((spec, path, answer[0]))
+    return missing
+
+
+def page_assets_problem(port: int, page: str, missing: List[Tuple[str, str, Optional[int]]], root: Any = None,
+                        entry: Optional[str] = None) -> Optional[str]:
+    """Round 5w: the problem of a page whose script / style files the server does not send (None when it sends all)."""
+    if not missing:
+        return None
+    listed = "; ".join(f"`{spec}` - the browser asks for {path}, and the server answers {status}"
+                       for spec, path, status in missing[:4])
+    first = missing[0][1]
+    top = "/" + first.lstrip("/").split("/")[0] if first.count("/") > 1 else ""
+    source = _read(Path(root) / entry) if (root and entry) else ""
+    example = ""
+    if top and "express" in source:
+        example = (f" (with express, e.g. `app.use('{top}', express.static(path.join(__dirname, '..', '{top.strip('/')}')))`"
+                   " - the folder's path seen from the server file)")
+    return (f"the server runs and sends the page {page} for GET /, but not the files the page loads: {listed}. A browser "
+            f"resolves these addresses against the page's ADDRESS (http://localhost:{port}/), not against the page's "
+            "folder in the project, so the page loads without them and the game does not run. Make the server send each "
+            f"file at the address the browser asks for{example}, or keep the page's files in the folder the server sends "
+            "and load them with addresses from there. Check it with `curl -s -o /dev/null -w '%{http_code}' "
+            f"http://localhost:{port}{first}` after starting the server with command_executor (' &' at the end).")
 
 
 def _tail(text: str, lines: int = 8) -> str:
@@ -878,9 +955,21 @@ async def program_run_problem(workspace: Any, agent_id: str = "framework") -> Op
                 if await free_port_from_orphan(port):
                     free_before = not port_open(port)
 
+        missing_assets: List[Tuple[str, str, Optional[int]]] = []
+        asset_page: List[str] = []
+        first_answer: List[Any] = []
+
         async def probe_later():
             await asyncio.sleep(HTTP_PROBE_DELAY_SECONDS)
-            return await _http_probe(port)
+            answer = await _http_probe(port)
+            first_answer.append(answer)
+            if answer and answer[0] == 200 and "html" in answer[1].lower() and answer[2]:
+                # Round 5w: the page's script / style files, asked for the way a browser asks - while it still runs
+                page = served_page(root, pages, answer[2])
+                if page:
+                    asset_page.append(page)
+                    missing_assets.extend(await missing_page_assets(port, root, page))
+            return answer
         if port and pages:
             probe_task = asyncio.ensure_future(probe_later())
         result = await run_sandboxed(command, root, RUN_CHECK_SECONDS, tool_name="program_run_check", agent_id=agent_id)
@@ -889,7 +978,7 @@ async def program_run_problem(workspace: Any, agent_id: str = "framework") -> Op
             try:
                 probe = await asyncio.wait_for(probe_task, HTTP_PROBE_TIMEOUT_SECONDS * 3)
             except Exception:
-                probe = None
+                probe = first_answer[0] if first_answer else None  # Round 5w: GET / was answered; the page's files took long
         output = f"{result.stdout or ''}\n{result.stderr or ''}"
         if result.status in ("blocked", "error"):
             return None
@@ -949,7 +1038,10 @@ async def program_run_problem(workspace: Any, agent_id: str = "framework") -> Op
             if silent:
                 return silent
         if pages:
-            return _page_problem(probe, port, pages, output, root, entry)
+            problem = _page_problem(probe, port, pages, output, root, entry)
+            if problem is None and asset_page and missing_assets:
+                problem = page_assets_problem(port, asset_page[0], missing_assets, root, entry)
+            return problem
         return None
     except Exception as err:
         logger.warning(f"program_run_check: the check failed ({err}); not blocking.")
