@@ -1,7 +1,7 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-12-01 (v2.53, after Round 5x; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-12-01 (v2.53, after Round 5y; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
@@ -14,7 +14,8 @@
 - **Description:** 2026-12-01 17:08-18:55 W2's "Write pytest tests for client game mechanics in tests/test_client/test_client.py" (the client is public/client.js) was refused 10 times and W2 was forced to report 6 times; PM1 was told twice and kept advising; nobody else heard of it until the user stopped the run.
 - **Status (Round 5x):** a stuck task (forced reports + refusals for a problem already refused) goes to its PM at 2, the Admin AI at 4 and the user at 6 (a UI notice, nothing paused). No language-specific advice was added (the user's direction: TrippleEffect must work with any codebase).
 - **Open (direction from the user):** the agents' context must always carry the critical facts, so that they decide well without hand holding - e.g. consistent names, URLs and ports across files, kept with good development hygiene (git: a commit per finished task, the diff of a task in its review). To be planned.
-- **Next step:** check the next run for "told its PM" / "told the Admin AI" / "told the USER" lines and what the Admin AI decided.
+- **Round 5y:** the 2026-12-01 19:42 run told the PM, the Admin AI and the user within 4 minutes while the PM's fix was under way; a rung after the first now waits 10 minutes after the one before.
+- **Next step:** check the next run for "told its PM" / "told the Admin AI" / "told the USER" lines, their times, and what the Admin AI decided.
 - **Files:** `src/agents/task_escalation.py`, `src/agents/cycle_components/next_step_scheduler.py`, `src/tools/project_management.py`, `tests/unit/test_round5x.py`
 
 ### +58. A page in src/ui/ counted as not sent; a script the browser could not load passed every check

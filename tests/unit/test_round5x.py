@@ -14,7 +14,16 @@ import logging
 import types
 from contextlib import contextmanager
 
+import pytest
+
 import src.agents  # noqa: F401 - resolves pre-existing circular import order
+
+
+@pytest.fixture(autouse=True)
+def no_gap(monkeypatch):
+    """These tests count strikes; Round 5y's time between rungs is tested in test_round5y.py."""
+    import src.agents.task_escalation as escalation
+    monkeypatch.setattr(escalation, "ESCALATION_MIN_GAP_SECONDS", 0.0)
 
 REFUSED_MISSING = ("Task 'ef2cb938' was NOT marked finished: its files still have these defects:\n- "
                    "tests/test_client/test_client.py does NOT exist: the task says to make it.")
@@ -61,10 +70,11 @@ def _team(with_admin: bool = True):
 
 # ============================================================================================ the ladder
 def test_the_ladder():
-    from src.agents.task_escalation import ESCALATION_LADDER, rung_for
+    from src.agents.task_escalation import ESCALATION_LADDER, next_rung
     assert ESCALATION_LADDER == ((2, "pm"), (4, "admin"), (6, "user"))
-    assert [rung_for(n) for n in range(1, 19)] == [None, "pm", None, "admin", None, "user", None, None, None, None, None,
-                                                   "user", None, None, None, None, None, "user"]
+    agent = object.__new__(type("A", (), {}))
+    assert [next_rung(agent, "t", n) for n in range(1, 19)] == [None, "pm", None, "admin", None, "user", None, None, None,
+                                                                None, None, "user", None, None, None, None, None, "user"]
 
 
 def test_a_refusal_for_a_known_problem_is_a_strike():

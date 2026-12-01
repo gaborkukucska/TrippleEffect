@@ -16,28 +16,58 @@ stopped the run. Now a task is STUCK once more each time its worker is forced to
 "finished" is refused for a problem it was already refused for. At ESCALATION_LADDER's counts the Guardian tells the
 worker's PM (2), then the Admin AI (4), then the user (6, again every USER_REMINDER_EVERY more) - a notice in the UI; the
 other agents keep working. The framework states the facts; deciding what to do with the task is theirs.
+
+Round 5y: a rung waits for the one before it. 2026-12-01 20:17-20:21 W2's "finished" was refused 6 times in 4 minutes for
+the same missing package.json: PM1 was told at 20:17:49 and created the right task 27 s later (20:18:16), yet the Admin
+AI was told at 20:19:12 and the user at 20:21:21 - before the PM's fix could be done (W2's task was finished at 20:27).
+After a rung, the next one is reached only when the task is still stuck - another strike - at least
+ESCALATION_MIN_GAP_SECONDS after it; strikes in between are counted, and the ladder climbs at the first strike after the
+gap (also for the user's reminders).
 """
 import logging
+import time
 from typing import Any, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
 ESCALATION_LADDER = ((2, "pm"), (4, "admin"), (6, "user"))  # Round 5x (the user chose 2 / 4 / 6)
 USER_REMINDER_EVERY = 6
+ESCALATION_MIN_GAP_SECONDS = 600.0  # Round 5y: time for the party told to act before the next one is told
 FORCED_REPORTS_BEFORE_ESCALATION = ESCALATION_LADDER[0][0]
 _COUNTS_ATTR = "_forced_reports_by_task"
 _REFUSALS_ATTR = "_refusal_texts_by_task"
+_LADDER_ATTR = "_escalation_ladder_by_task"
 
 
-def rung_for(count: int) -> Optional[str]:
-    """Round 5x: who is told at this count of a stuck task: "pm", "admin", "user" or None."""
-    for at, rung in ESCALATION_LADDER:
-        if count == at:
-            return rung
-    last = ESCALATION_LADDER[-1][0]
-    if count > last and (count - last) % USER_REMINDER_EVERY == 0:
-        return "user"
-    return None
+def _now() -> float:
+    return time.monotonic()
+
+
+def next_rung(agent: Any, task_id: str, count: int) -> Optional[str]:
+    """
+    Round 5y: who is told now that the task was stuck `count` times - "pm", "admin", "user" or None. A rung is reached at
+    its count of ESCALATION_LADDER (the PM at once), the next ones only ESCALATION_MIN_GAP_SECONDS or more after the rung
+    before; after the user, again every USER_REMINDER_EVERY strikes and the same gap.
+    """
+    ladders = getattr(agent, _LADDER_ATTR, None)
+    if not isinstance(ladders, dict):
+        ladders = {}
+        setattr(agent, _LADDER_ATTR, ladders)
+    state = ladders.setdefault(task_id, {"level": 0, "at": None, "count": 0})
+    now = _now()
+    if state["at"] is not None and now - state["at"] < ESCALATION_MIN_GAP_SECONDS:
+        return None
+    level = state["level"]
+    if level < len(ESCALATION_LADDER):
+        at, rung = ESCALATION_LADDER[level]
+        if count < at:
+            return None
+    else:
+        if count - state["count"] < USER_REMINDER_EVERY:
+            return None
+        rung = "user"
+    state.update(level=min(level + 1, len(ESCALATION_LADDER)), at=now, count=count)
+    return rung
 
 
 def _strike(agent: Any, task_id: str) -> Tuple[str, int, Optional[str]]:
@@ -46,7 +76,7 @@ def _strike(agent: Any, task_id: str) -> Tuple[str, int, Optional[str]]:
         counts = {}
         setattr(agent, _COUNTS_ATTR, counts)
     counts[task_id] = counts.get(task_id, 0) + 1
-    return task_id, counts[task_id], rung_for(counts[task_id])
+    return task_id, counts[task_id], next_rung(agent, task_id, counts[task_id])
 
 
 def current_task_of(agent: Any) -> Optional[str]:
@@ -72,7 +102,7 @@ def current_task_of(agent: Any) -> Optional[str]:
 def record_forced_report(agent: Any) -> Optional[Tuple[str, int, str]]:
     """
     Counts one forced report of the worker on its current task as a time the task was stuck. Returns (task_id, count,
-    rung) when someone must be told (rung_for), else None. Never raises.
+    rung) when someone must be told (next_rung), else None. Never raises.
     """
     try:
         task_id = current_task_of(agent)

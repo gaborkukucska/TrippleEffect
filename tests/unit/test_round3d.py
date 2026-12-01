@@ -498,8 +498,10 @@ def test_a_test_run_after_an_edit_is_not_answered_from_the_history(tmp_path):
 
 
 # ======================================================================================== 7. repeated forced reports
-def test_repeated_forced_reports_on_a_task_climb_the_ladder():
-    # Round 5x: the PM at 2 (was every 3rd), the Admin AI at 4, the user at 6
+def test_repeated_forced_reports_on_a_task_climb_the_ladder(monkeypatch):
+    # Round 5x: the PM at 2 (was every 3rd), the Admin AI at 4, the user at 6 (Round 5y's gap between rungs left out)
+    import src.agents.task_escalation as escalation
+    monkeypatch.setattr(escalation, "ESCALATION_MIN_GAP_SECONDS", 0.0)
     from src.agents.task_escalation import record_forced_report, escalation_message, forced_report_count
     agent = types.SimpleNamespace(agent_id="W1", active_task_id="898a8c25", _injected_task_description=(
         "Fix failing unit tests in tests/test_gameLogic.js - the test file has a mock gameLogic"))
