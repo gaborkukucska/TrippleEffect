@@ -2954,6 +2954,26 @@ class ProjectManagementTool(BaseTool):
             f"Task '{task_label}' was NOT marked finished: {problem}\nA PM should send the task back to its worker with "
             "send_message (name the failing calls) instead of marking it finished.")}
 
+    async def _note_stuck_refusal(self, refusal, task, caller_id, kwargs) -> None:
+        """
+        Round 5x: a worker's "finished" refused for a problem its task was already refused for counts as a time the task
+        was stuck (src/agents/task_escalation.py): at the ladder's counts its PM, the Admin AI, then the user are told.
+        Never raises.
+        """
+        try:
+            manager = kwargs.get("manager")
+            agent = (getattr(manager, "agents", None) or {}).get(caller_id) if manager is not None else None
+            if agent is None or getattr(agent, "agent_type", None) != "worker":
+                return
+            from src.agents.task_escalation import escalate, record_refusal
+            task_id = str(get_task_field(task, "uuid", "") or "")
+            due = record_refusal(agent, task_id, str(refusal.get("message") or ""))
+            if due:
+                await escalate(manager, agent, due[0], due[1], due[2], str(refusal.get("message") or ""),
+                               str(get_task_field(task, "description", "") or ""))
+        except Exception as err:
+            logger.debug(f"ProjectManagementTool: stuck-task count failed: {err}")
+
     async def _routed_refusal(self, refusal, tw, project_name, session_name, task, caller_id, kwargs) -> Dict[str, Any]:
         """
         Round 4e: for a verification-only task refused because the full test run fails - the refusal of
@@ -2964,6 +2984,7 @@ class ProjectManagementTool(BaseTool):
         """
         if not isinstance(refusal, dict) or caller_id in FRAMEWORK_CALLERS:
             return refusal
+        await self._note_stuck_refusal(refusal, task, caller_id, kwargs)  # Round 5x
         if refusal.get("error_type") == "program_does_not_run":
             # Round 5l: the program of a verify task does not start - a fix task for the author of the file that stops it
             from src.utils.test_failure_routing import route_run_failures

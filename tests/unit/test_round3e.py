@@ -472,16 +472,15 @@ def test_escalation_survives_cleared_task_ids():
     # 18:15-18:44 W3: forced 3x on Task 9; PM1 finished the task at 18:41 and W3's ids were cleared before the 3rd report
     agent = types.SimpleNamespace(agent_id="W3", active_task_id="e2fdc9e3", current_task_id="e2fdc9e3",
                                   _injected_task_description=TASK_9)
-    assert record_forced_report(agent) is None and record_forced_report(agent) is None
+    assert record_forced_report(agent) is None
     agent.active_task_id = agent.current_task_id = None
-    assert record_forced_report(agent) == ("e2fdc9e3", 3)
-    assert forced_report_count(agent) == 3
+    assert record_forced_report(agent) == ("e2fdc9e3", 2, "pm")                       # Round 5x: the PM at 2
+    assert forced_report_count(agent) == 2
     # a worker whose id was never seen: counted by its injected description
     fresh = types.SimpleNamespace(agent_id="W2", active_task_id=None, current_task_id=None,
                                   _injected_task_description="Kick-off Task 6: Build the browser page")
-    for _ in range(2):
-        assert record_forced_report(fresh) is None
-    assert record_forced_report(fresh) == ("task: Kick-off Task 6: Build the browser page", 3)
+    assert record_forced_report(fresh) is None
+    assert record_forced_report(fresh) == ("task: Kick-off Task 6: Build the browser page", 2, "pm")
 
 
 # ======================================================================================== 6. prompts

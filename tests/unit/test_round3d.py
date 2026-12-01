@@ -498,24 +498,26 @@ def test_a_test_run_after_an_edit_is_not_answered_from_the_history(tmp_path):
 
 
 # ======================================================================================== 7. repeated forced reports
-def test_every_third_forced_report_on_a_task_is_escalated():
+def test_repeated_forced_reports_on_a_task_climb_the_ladder():
+    # Round 5x: the PM at 2 (was every 3rd), the Admin AI at 4, the user at 6
     from src.agents.task_escalation import record_forced_report, escalation_message, forced_report_count
     agent = types.SimpleNamespace(agent_id="W1", active_task_id="898a8c25", _injected_task_description=(
         "Fix failing unit tests in tests/test_gameLogic.js - the test file has a mock gameLogic"))
-    assert record_forced_report(agent) is None and record_forced_report(agent) is None
-    assert record_forced_report(agent) == ("898a8c25", 3)
+    assert record_forced_report(agent) is None
+    assert record_forced_report(agent) == ("898a8c25", 2, "pm")
     agent.active_task_id = "other"
     assert record_forced_report(agent) is None and forced_report_count(agent) == 1
     agent.active_task_id = "898a8c25"
-    assert record_forced_report(agent) is None and forced_report_count(agent) == 4
-    text = escalation_message(agent, "898a8c25", 3, "Code edit failed: 0 chunks succeeded")
-    assert text.startswith("[Framework Escalation] W1 has been FORCED to stop and report 3 times on task 898a8c25 "
+    assert record_forced_report(agent) is None and forced_report_count(agent) == 3
+    assert record_forced_report(agent) == ("898a8c25", 4, "admin")
+    text = escalation_message(agent, "898a8c25", 2, "Code edit failed: 0 chunks succeeded")
+    assert text.startswith("[Framework Escalation] W1 has been STUCK 2 times on task 898a8c25 "
                            "('Fix failing unit tests in tests/test_gameLogic.js")
     assert "do NOT just tell it to keep going" in text and "a test that tests a copy of the code" in text
     assert record_forced_report(types.SimpleNamespace(agent_id="W2")) is None   # no task: not counted
 
 
-def test_the_scheduler_tells_the_pm_on_the_third_forced_report():
+def test_the_scheduler_tells_the_pm_on_the_second_forced_report():
     from src.agents.cycle_components.next_step_scheduler import NextStepScheduler
     sent = []
 
@@ -535,7 +537,7 @@ def test_the_scheduler_tells_the_pm_on_the_third_forced_report():
     assert len(sent) == 1
     sender, target, text = sent[0]
     assert sender == "constitutional_guardian_ai" and target == "PM1"
-    assert "FORCED to stop and report 3 times on task t1" in text
+    assert "STUCK 2 times on task t1 (forced to stop and report" in text                 # Round 5x: at 2
 
 
 # ======================================================================================== 8. prompts and the wake-up message

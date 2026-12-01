@@ -8,14 +8,45 @@ cycles and 7 times for a loop; each time W1 sent PM1 the same status ("14 passed
 PM1 answered with advice and W1 went back to the same edits. Nobody saw that the task itself could not succeed as written
 (the test file tested its own copy of the code). Every FORCED_REPORTS_BEFORE_ESCALATION-th forced report on the same task,
 the Guardian sends the PM a message with the facts, asking for a different decision than "keep going".
+
+Round 5x: a ladder, and refusals count too. 2026-12-01 17:08-18:55 W2 could not finish "Write pytest tests for client game
+mechanics in tests/test_client/test_client.py" (the client is JavaScript): its "finished" was refused 10 times, it was
+forced to report 6 times, PM1 was told twice and went back to advising - and nobody else heard of it until the user
+stopped the run. Now a task is STUCK once more each time its worker is forced to report on it, and each time its
+"finished" is refused for a problem it was already refused for. At ESCALATION_LADDER's counts the Guardian tells the
+worker's PM (2), then the Admin AI (4), then the user (6, again every USER_REMINDER_EVERY more) - a notice in the UI; the
+other agents keep working. The framework states the facts; deciding what to do with the task is theirs.
 """
 import logging
 from typing import Any, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-FORCED_REPORTS_BEFORE_ESCALATION = 3
+ESCALATION_LADDER = ((2, "pm"), (4, "admin"), (6, "user"))  # Round 5x (the user chose 2 / 4 / 6)
+USER_REMINDER_EVERY = 6
+FORCED_REPORTS_BEFORE_ESCALATION = ESCALATION_LADDER[0][0]
 _COUNTS_ATTR = "_forced_reports_by_task"
+_REFUSALS_ATTR = "_refusal_texts_by_task"
+
+
+def rung_for(count: int) -> Optional[str]:
+    """Round 5x: who is told at this count of a stuck task: "pm", "admin", "user" or None."""
+    for at, rung in ESCALATION_LADDER:
+        if count == at:
+            return rung
+    last = ESCALATION_LADDER[-1][0]
+    if count > last and (count - last) % USER_REMINDER_EVERY == 0:
+        return "user"
+    return None
+
+
+def _strike(agent: Any, task_id: str) -> Tuple[str, int, Optional[str]]:
+    counts = getattr(agent, _COUNTS_ATTR, None)
+    if not isinstance(counts, dict):
+        counts = {}
+        setattr(agent, _COUNTS_ATTR, counts)
+    counts[task_id] = counts.get(task_id, 0) + 1
+    return task_id, counts[task_id], rung_for(counts[task_id])
 
 
 def current_task_of(agent: Any) -> Optional[str]:
@@ -38,26 +69,50 @@ def current_task_of(agent: Any) -> Optional[str]:
     return f"task: {description[:120]}" if description else None
 
 
-def record_forced_report(agent: Any) -> Optional[Tuple[str, int]]:
+def record_forced_report(agent: Any) -> Optional[Tuple[str, int, str]]:
     """
-    Counts one forced report of the worker on its current task. Returns (task_id, count) when the PM must be told (every
-    FORCED_REPORTS_BEFORE_ESCALATION-th forced report on that task), else None. Never raises.
+    Counts one forced report of the worker on its current task as a time the task was stuck. Returns (task_id, count,
+    rung) when someone must be told (rung_for), else None. Never raises.
     """
     try:
         task_id = current_task_of(agent)
         if not task_id:
             logger.info(f"task_escalation: '{getattr(agent, 'agent_id', '?')}' was forced to report, but its task is unknown.")
             return None
-        counts = getattr(agent, _COUNTS_ATTR, None)
-        if not isinstance(counts, dict):
-            counts = {}
-            setattr(agent, _COUNTS_ATTR, counts)
-        counts[task_id] = counts.get(task_id, 0) + 1
-        logger.info(f"task_escalation: '{getattr(agent, 'agent_id', '?')}' forced to report {counts[task_id]}x on {task_id}.")
-        if counts[task_id] % FORCED_REPORTS_BEFORE_ESCALATION == 0:
-            return task_id, counts[task_id]
+        task_id, count, rung = _strike(agent, task_id)
+        logger.info(f"task_escalation: '{getattr(agent, 'agent_id', '?')}' forced to report on {task_id}: stuck {count}x.")
+        if rung:
+            return task_id, count, rung
     except Exception as err:
         logger.debug(f"record_forced_report failed: {err}")
+    return None
+
+
+def record_refusal(agent: Any, task_id: str, problem: str) -> Optional[Tuple[str, int, str]]:
+    """
+    Round 5x: one refused "finished" of the worker's task. A refusal for a problem the task was already refused for is a
+    time the task was stuck (a new problem is progress, not a strike). Returns (task_id, count, rung) when someone must be
+    told, else None. Never raises.
+    """
+    try:
+        if not task_id:
+            return None
+        key = " ".join(str(problem or "").split())[:300]
+        seen = getattr(agent, _REFUSALS_ATTR, None)
+        if not isinstance(seen, dict):
+            seen = {}
+            setattr(agent, _REFUSALS_ATTR, seen)
+        texts = seen.setdefault(str(task_id), set())
+        if key not in texts:
+            texts.add(key)
+            return None
+        task_id, count, rung = _strike(agent, str(task_id))
+        logger.info(f"task_escalation: '{getattr(agent, 'agent_id', '?')}' refused again for the same problem on "
+                    f"{task_id}: stuck {count}x.")
+        if rung:
+            return task_id, count, rung
+    except Exception as err:
+        logger.debug(f"record_refusal failed: {err}")
     return None
 
 
@@ -83,23 +138,93 @@ def supervisor_of(manager: Any, agent: Any) -> Optional[str]:
     return None
 
 
-def escalation_message(agent: Any, task_id: str, count: int, last_error: str = "") -> str:
-    """The Guardian's message to the PM about a worker forced to report `count` times on one task."""
-    description = " ".join(str(getattr(agent, "_injected_task_description", "") or "").split())
+def _task_text(agent: Any, task_id: str, description: str = "") -> str:
+    description = " ".join(str(description or getattr(agent, "_injected_task_description", "") or "").split())
     if len(description) > 200:
         description = description[:197] + "..."
-    task_text = f"task {task_id}" + (f" ('{description}')" if description else "")
+    return f"task {task_id}" + (f" ('{description}')" if description else "")
+
+
+STUCK_MEANING = "forced to stop and report, or its 'finished' refused for a problem it had been refused for before"
+
+
+def escalation_message(agent: Any, task_id: str, count: int, last_error: str = "", description: str = "") -> str:
+    """The Guardian's message to the PM about a worker stuck `count` times on one task (Round 5x: forced reports and
+    repeated refusals)."""
+    task_text = _task_text(agent, task_id, description)
     error_text = f"\nIts last error: {last_error}" if last_error else ""
     return (
-        f"[Framework Escalation] {agent.agent_id} has been FORCED to stop and report {count} times on {task_text}, because "
-        f"its tool calls kept failing or repeating.{error_text}\n"
+        f"[Framework Escalation] {agent.agent_id} has been STUCK {count} times on {task_text} ({STUCK_MEANING})."
+        f"{error_text}\n"
         "Your advice so far has not changed the outcome, so do NOT just tell it to keep going. Decide ONE of these:\n"
         f"1. The task cannot succeed as written: change it (project_management modify_task with a new, smaller description "
         f"of the FIRST concrete step and the file(s)), then tell {agent.agent_id} exactly what changed.\n"
         "2. Something it depends on is missing or broken (e.g. a file that must export functions, a package missing from "
         "package.json, a test that tests a copy of the code): create a task for THAT problem first.\n"
         f"3. Send {agent.agent_id} ONE concrete different approach (a different tool or file, the exact change to make) - not "
-        "the same explanation again."
+        "the same explanation again.\n"
+        "If it stays stuck, the Admin AI and then the user are told."
     )
+
+
+def admin_escalation_message(agent: Any, task_id: str, count: int, pm_id: Optional[str], last_error: str = "",
+                             description: str = "") -> str:
+    """Round 5x: the Guardian's message to the Admin AI when the PM's decision did not unstick the task."""
+    error_text = f"\nThe last problem: {last_error}" if last_error else ""
+    pm_text = f"Its PM {pm_id} was told and" if pm_id else "It has no PM, and"
+    return (f"[Framework Escalation] {agent.agent_id} is STUCK on {_task_text(agent, task_id, description)}: {count} times "
+            f"({STUCK_MEANING}). {pm_text} the task is still stuck.{error_text}\n"
+            f"Decide what happens to this task: tell {pm_id or 'the PM'} what to change (the task's description or files, "
+            "who works on it, or to cancel it), or ask the user. If it stays stuck, the user is told.")
+
+
+def user_notice(agent: Any, task_id: str, count: int, pm_id: Optional[str], last_error: str = "",
+                description: str = "") -> str:
+    """Round 5x: the notice the user sees when the PM and the Admin AI did not unstick the task."""
+    error_text = f" The last problem: {last_error}" if last_error else ""
+    return (f"[Needs your decision] {agent.agent_id} is STUCK on {_task_text(agent, task_id, description)}: {count} times "
+            f"({STUCK_MEANING}). {pm_id or 'Its PM'} and the Admin AI were told; it is still stuck.{error_text} The other "
+            "agents keep working. Tell the Admin AI what to do with this task (change it, drop it, or a hint).")
+
+
+async def escalate(manager: Any, agent: Any, task_id: str, count: int, rung: str, last_error: str = "",
+                   description: str = "") -> Optional[str]:
+    """
+    Round 5x: tells the rung's party that the worker's task is stuck: "pm" - its PM, "admin" - the Admin AI, "user" - a
+    notice in the UI (nothing is paused). Returns whom it told ("PM1", "admin_ai", "user") or None. Never raises.
+    """
+    try:
+        from src.agents.constants import BOOTSTRAP_AGENT_ID, CONSTITUTIONAL_GUARDIAN_AGENT_ID
+        pm_id = supervisor_of(manager, agent)
+        error = " ".join(str(last_error or "").split())[:400]
+        handler = getattr(manager, "interaction_handler", None)
+        if rung == "pm":
+            if not pm_id or handler is None:
+                logger.info(f"task_escalation: '{agent.agent_id}' stuck {count}x on {task_id}; no PM to tell.")
+                return None
+            await handler.route_and_activate_agent_message(
+                sender_id=CONSTITUTIONAL_GUARDIAN_AGENT_ID, target_identifier=pm_id,
+                message_content=escalation_message(agent, task_id, count, error, description))
+            logger.warning(f"task_escalation: '{agent.agent_id}' stuck {count}x on {task_id} - told its PM '{pm_id}'.")
+            return pm_id
+        if rung == "admin":
+            if handler is None or BOOTSTRAP_AGENT_ID not in (getattr(manager, "agents", None) or {}):
+                logger.info(f"task_escalation: '{agent.agent_id}' stuck {count}x on {task_id}; no Admin AI to tell.")
+                return None
+            await handler.route_and_activate_agent_message(
+                sender_id=CONSTITUTIONAL_GUARDIAN_AGENT_ID, target_identifier=BOOTSTRAP_AGENT_ID,
+                message_content=admin_escalation_message(agent, task_id, count, pm_id, error, description))
+            logger.warning(f"task_escalation: '{agent.agent_id}' stuck {count}x on {task_id} - told the Admin AI.")
+            return BOOTSTRAP_AGENT_ID
+        if rung == "user":
+            text = user_notice(agent, task_id, count, pm_id, error, description)
+            send = getattr(manager, "send_to_ui", None)
+            if send is not None:
+                await send({"type": "system_event", "agent_id": "system", "message": text, "content": text})
+            logger.warning(f"task_escalation: '{agent.agent_id}' stuck {count}x on {task_id} - told the USER: {text}")
+            return "user"
+    except Exception as err:
+        logger.error(f"task_escalation: telling '{rung}' about '{getattr(agent, 'agent_id', '?')}' failed: {err}")
+    return None
 
 # END OF FILE src/agents/task_escalation.py
