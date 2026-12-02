@@ -607,6 +607,28 @@ class FileSystemTool(BaseTool):
         cleaned = match.group("path").strip()
         return cleaned, f"'{value.strip()}' was treated as '{cleaned}': a note in brackets is not part of a path."
 
+    _WORKSPACE_ROOT_RE = re.compile(r"^/*(?:workspace|shared_workspace)(?:/+|$)")
+
+    @classmethod
+    def _strip_workspace_root(cls, base_path: Path, value: Any):
+        """
+        Round 6a: (path, note) - an invented workspace root at the start of a path ('/workspace/PROJECT_PLAN.md',
+        '/shared_workspace/src') is the project folder. 2026-12-02 09:01-09:12 41 calls with '/workspace/...' paths failed
+        (W2 35, PM1 5: "File not found ... The directory 'workspace/' does not exist"); W2 spent 35 cycles in worker_decompose.
+        A real folder of the project with that name is left alone.
+        """
+        if not isinstance(value, str) or not cls._WORKSPACE_ROOT_RE.match(value.strip()):
+            return value, None
+        stripped = value.strip()
+        try:
+            if (base_path / stripped.lstrip("/")).exists():
+                return value, None
+        except (OSError, ValueError):
+            pass
+        cleaned = cls._WORKSPACE_ROOT_RE.sub("", stripped) or "."
+        return cleaned, (f"'{stripped}' was taken as '{cleaned}': paths are relative to the project folder, which is the "
+                         "working folder - there is no /workspace.")
+
     @staticmethod
     def _single_filename(value: Any) -> Optional[str]:
         """A single path from a 'filenames'-style list (list, JSON list string or plain string); None if not exactly one."""
@@ -1065,7 +1087,10 @@ class FileSystemTool(BaseTool):
         filename, note_f = self._strip_path_annotation(base_path, filename)
         relative_path, note_p = self._strip_path_annotation(base_path, relative_path)
         destination_path, note_d = self._strip_path_annotation(base_path, destination_path)
-        for note in (note_f, note_p, note_d):
+        filename, root_f = self._strip_workspace_root(base_path, filename)  # Round 6a
+        relative_path, root_p = self._strip_workspace_root(base_path, relative_path)
+        destination_path, root_d = self._strip_workspace_root(base_path, destination_path)
+        for note in (note_f, note_p, note_d, root_f, root_p, root_d):
             if note and note not in path_notes:
                 path_notes.append(note)
 

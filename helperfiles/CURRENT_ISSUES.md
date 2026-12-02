@@ -1,13 +1,20 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-12-01 (v2.53, after Round 5y; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-12-02 (v2.53, after Round 6a; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +60. The Admin AI ended its turn after a failed tool call; agents invented /workspace paths
+- **Severity:** High (P1)
+- **Description:** 2026-12-02 09:51 the user asked the Admin AI to start the finished game; its command (`cd /shared_workspace && ...`) failed and its turn ended without reading the result - no answer. 41 tool calls with '/workspace/...' paths failed (W2 35, PM1 5).
+- **Status (Round 6a):** the Admin AI gets another turn after any tool call; `/workspace` / `/shared_workspace` path prefixes are taken relative to the project folder (with a note), `cd /shared_workspace && ` is dropped.
+- **Next step:** ask the Admin AI to start a finished project and check that it answers with the address.
+- **Files:** `src/agents/cycle_components/next_step_scheduler.py`, `src/tools/file_system.py`, `src/tools/command_executor.py`, `tests/unit/test_round6a.py`
 
 ### +59. A task that could not succeed as written was only ever escalated to the PM
 - **Severity:** High (P1)

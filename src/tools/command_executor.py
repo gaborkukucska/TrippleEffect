@@ -40,7 +40,7 @@ _CD_PREFIX_PATTERN = re.compile(
     r'\.(?:/\S+)?|'                          # relative . or ./foo
     r'\.\.(?:/\S+)?|'                        # relative .. or ../foo
     r'shared_workspace(?:/\S+)?|'             # agents trying to cd into workspace
-    r'\S+/shared_workspace(?:/\S+)?)'         # full path to shared_workspace
+    r'\S*/shared_workspace(?:/\S+)?)'         # full path to shared_workspace (Round 6a: also /shared_workspace)
     r'\s*(?:&&|;)\s*',                       # followed by && or ; separator
     re.IGNORECASE
 )

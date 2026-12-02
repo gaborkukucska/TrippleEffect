@@ -690,10 +690,14 @@ class NextStepScheduler:
             # Round 5i: + admin_standby. 2026-11-17 20:06:22 the user wrote "I've tried http://0.0.0.0:8080 but there is
             # nothing there"; admin_ai (in admin_standby) read server/server.py - and its turn ended there: the user got no
             # answer. A turn whose only tool calls showed a message to the user (and acknowledged messages) IS the reply.
+            # Round 6a: also after a tool call that FAILED - its result is for the Admin AI to read and act on. 2026-12-02
+            # 09:51:06 the user asked "Can you please start it for me and give me the URL?"; admin_ai's start command
+            # failed ("cd: can't cd to /shared_workspace") and its turn ended there: no answer, the user gave up.
             elif agent.agent_type == AGENT_TYPE_ADMIN and agent.state in (ADMIN_STATE_CONVERSATION, ADMIN_STATE_STANDBY):
                 from src.agents.tool_activity import only_user_reply
-                if context.executed_tool_successfully_this_cycle and not context.state_change_requested_this_cycle \
-                        and not only_user_reply(getattr(context, 'all_tool_results', None)):
+                tool_results = getattr(context, 'all_tool_results', None)
+                if (context.executed_tool_successfully_this_cycle or bool(tool_results)) \
+                        and not context.state_change_requested_this_cycle and not only_user_reply(tool_results):
                     logger.info(f"NextStepScheduler: Admin AI '{agent_id}' executed a tool in state '{agent.state}'. Reactivating to process result.")
                     agent.set_status(AGENT_STATUS_IDLE)
                     await self._schedule_new_cycle(agent, 0)
