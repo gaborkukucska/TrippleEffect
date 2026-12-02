@@ -29,3 +29,4 @@ te_session_data/
 /fix.py
 /collect.py
 config.yaml
+config.yaml.ollama

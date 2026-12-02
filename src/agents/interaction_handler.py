@@ -467,6 +467,11 @@ class AgentInteractionHandler:
         try:
             if not text.strip():
                 return {"status": "error", "message": "[ToolExec Error: the message to the user is empty.]"}
+            # Round 6c: an address of this computer on which nothing answers is not given to the user
+            from src.agents.address_check import dead_address_note
+            address_note = await dead_address_note(agent, text)
+            if address_note:
+                return {"status": "error", "message": address_note}
             escalation = getattr(self._manager, 'cg_escalation', None)
             cycle_handler = getattr(self._manager, 'cycle_handler', None)
             if escalation is not None and cycle_handler is not None and CONSTITUTIONAL_GUARDIAN_AGENT_ID in self._manager.agents:

@@ -377,6 +377,13 @@ def _handler(manager):
 URL_ANSWER = "Game URL: http://localhost:8080 - open it in a browser on any device of the same WiFi."
 
 
+@pytest.fixture(autouse=True)
+def _the_game_answers_on_its_port(monkeypatch):
+    """Round 6c: an address given to the user is checked (address_check) - in these tests the game runs on 8080."""
+    from src.agents import address_check
+    monkeypatch.setattr(address_check, "port_answers", lambda port, timeout=1.0: True)
+
+
 @pytest.mark.parametrize("target", ["user", "User", "human", "the user"])
 def test_the_admins_message_to_the_user_reaches_the_main_chat(target):
     manager = FakeManager()
