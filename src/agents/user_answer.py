@@ -10,6 +10,10 @@ a word to the user. The user typed "?" and admin_ai went to standby again, silen
 
 * a message the USER typed is marked (USER_MESSAGE_KEY) when it is added to the Admin AI's history;
 * pending_user_message(): the last such message when no text reply (and no send_message to the user) came after it;
+  Round 6c: also after `mark_message_read` took the message out of the history (2026-12-02 11:55:43 the user wrote
+  "There is nothing at http://0.0.0.0:9090/"; admin_ai marked it read, restarted the server and went to
+  admin_conversation without a word - the message was gone, so nothing was pending). The Admin AI keeps the user's last
+  message (WAITING_ATTR, set by the manager); its mark_message_read result is where it stood in the history;
 * when the Admin AI's turn ends while the message is pending, the framework gives it ONE more turn with
   silent_turn_note(); if that turn ends silent too, the user gets ONE notice in the main chat (silent_turn_user_notice():
   their message, how many tool calls were made, the last failed one) - per user message, never more;
@@ -26,6 +30,7 @@ from typing import Any, Dict, List, Optional
 logger = logging.getLogger(__name__)
 
 USER_MESSAGE_KEY = "from_user"
+WAITING_ATTR = "_user_waiting"   # Round 6c: the user's last message, kept on the Admin AI (the history may drop it)
 FRAMEWORK_NOTICE_TYPE = "framework_notice"   # a framework message for the user's main chat (static/js/handlers.js)
 QUOTE_CHARS = 160
 ERROR_CHARS = 240
@@ -52,8 +57,12 @@ def _answers_user(message: Dict[str, Any]) -> bool:
     return False
 
 
-def pending_user_message(history: Any) -> Optional[Dict[str, Any]]:
-    """The user's last message when nothing answered it yet (no text reply, no send_message to the user), else None."""
+def pending_user_message(history: Any, waiting: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """
+    The user's last message when nothing answered it yet (no text reply, no send_message to the user), else None.
+    Round 6c: `waiting` - the user's last message as the Admin AI keeps it (WAITING_ATTR); it is pending when no answer
+    follows its place in the history (its mark_message_read result) or the history no longer shows where it was.
+    """
     try:
         for message in reversed(list(history or [])):
             if not isinstance(message, dict):
@@ -61,16 +70,40 @@ def pending_user_message(history: Any) -> Optional[Dict[str, Any]]:
             if _answers_user(message):
                 return None
             if message.get("role") == "user" and message.get(USER_MESSAGE_KEY):
-                return message
+                return waiting if waiting is not None else message  # the latest the user typed
+            if waiting is not None and _marks_read(message, waiting):
+                return waiting
+        return waiting
     except Exception as err:
         logger.debug(f"user_answer: could not read the history: {err}")
     return None
 
 
+def pending_for(agent: Any) -> Optional[Dict[str, Any]]:
+    """Round 6c: the user's unanswered message of this Admin AI (see pending_user_message); a message found answered is
+    forgotten."""
+    waiting = getattr(agent, WAITING_ATTR, None)
+    message = pending_user_message(getattr(agent, "message_history", None),
+                                   waiting if isinstance(waiting, dict) else None)
+    if message is None and waiting is not None:
+        try:
+            setattr(agent, WAITING_ATTR, None)
+        except Exception:
+            pass
+    return message
+
+
+def _marks_read(message: Dict[str, Any], waiting: Dict[str, Any]) -> bool:
+    """Round 6c: the mark_message_read result for the user's message (it stands where the message stood)."""
+    message_id = waiting.get("message_id")
+    return bool(message_id) and message.get("role") == "tool" and message.get("name") == "mark_message_read" \
+        and f"'{message_id}'" in str(message.get("content") or "")
+
+
 def _messages_after(history: Any, message: Dict[str, Any]) -> List[Dict[str, Any]]:
     items = [m for m in (history or []) if isinstance(m, dict)]
     for index in range(len(items) - 1, -1, -1):
-        if items[index] is message:
+        if items[index] is message or _marks_read(items[index], message):
             return items[index + 1:]
     return []
 
@@ -130,7 +163,7 @@ async def after_silent_turn(manager: Any, agent: Any) -> Optional[str]:
     """
     try:
         history = getattr(agent, "message_history", None)
-        message = pending_user_message(history)
+        message = pending_for(agent)
         if message is None:
             return None
         done = getattr(agent, "_silent_turn_steps", None)

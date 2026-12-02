@@ -348,13 +348,15 @@ class AgentManager:
 
         # Default message handling for Admin AI
         # Round 6b: marked as typed by the user - the framework sees whether it was answered (src/agents/user_answer.py)
-        from src.agents.user_answer import user_message
+        from src.agents.user_answer import user_message, WAITING_ATTR
+        typed = user_message(message)
+        setattr(admin_agent, WAITING_ATTR, typed)  # Round 6c: kept also when mark_message_read takes it out of the history
         if admin_agent.status == AGENT_STATUS_IDLE:
-            admin_agent.message_history.append(user_message(message))
+            admin_agent.message_history.append(typed)
             await self.schedule_cycle(admin_agent, 0)
         else:
             # Append to history even if busy, so it's there when it becomes idle
-            admin_agent.message_history.append(user_message(message))
+            admin_agent.message_history.append(typed)
             await self.push_agent_status_update(admin_agent.agent_id) # Update UI that it's busy
             await self.send_to_ui({
                 "type": "status",

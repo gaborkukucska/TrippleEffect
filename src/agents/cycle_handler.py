@@ -251,9 +251,9 @@ def admin_user_waiting_note(agent) -> Optional[str]:
         if str(getattr(agent, 'agent_type', '') or '') != AGENT_TYPE_ADMIN or \
                 getattr(agent, 'state', None) not in (ADMIN_STATE_CONVERSATION, ADMIN_STATE_STANDBY):
             return None
-        from src.agents.user_answer import pending_user_message, tool_calls_since, user_waiting_note
+        from src.agents.user_answer import pending_for, tool_calls_since, user_waiting_note
         history = getattr(agent, 'message_history', None)
-        message = pending_user_message(history)
+        message = pending_for(agent)  # Round 6c: also after mark_message_read took it out of the history
         if message is None:
             return None
         return user_waiting_note(message, tool_calls_since(history, message))
@@ -3181,6 +3181,18 @@ class AgentCycleHandler:
                                     except Exception as e:
                                         logger.warning(f"CycleHandler: Failed to verify task completion in final_response hard gate: {e}")
                             # --- END ADMIN FINAL_RESPONSE HARD GATE ---
+                            # Round 6c: an address of this computer on which nothing answers is not given to the user
+                            # (2026-12-02 11:51:27 "is running! ... http://localhost:9090" - the server had been stopped)
+                            if agent.agent_id == BOOTSTRAP_AGENT_ID and final_content:
+                                from src.agents.address_check import dead_address_note
+                                from src.agents.user_answer import _visible_text
+                                visible_reply = _visible_text(final_content)
+                                address_note = await dead_address_note(agent, visible_reply)
+                                if address_note:
+                                    agent.message_history.append({"role": "system", "content": (
+                                        f"{address_note}\nYour reply began: \"{visible_reply[:300]}\"")})
+                                    context.needs_reactivation_after_cycle = True
+                                    continue  # not delivered to the user
     
                             # --- START: Worker Auto-Save File Feature ---
                             if agent.agent_type == AGENT_TYPE_WORKER and final_content and "state='worker_wait'" in final_content:
@@ -3667,7 +3679,10 @@ class AgentCycleHandler:
         self._outcome_determiner.determine_cycle_outcome(context)
 
         # Record agent health metrics after cycle completion
-        if not context.is_provider_level_error:
+        # Round 6c: + a key / rate-limit error - the provider refused the call, the agent did not answer empty. 2026-12-02
+        # 11:47-11:48 three 429 "free-models-per-day" cycles counted as "3 consecutive empty responses": the Guardian
+        # cleared admin_ai's context and reset its state before it had said a word.
+        if not context.is_provider_level_error and not context.is_key_related_error:
             final_output_content = cycle_text_content or ''
             logger.debug(f"CycleHandler: Recording agent cycle for '{agent.agent_id}' with content length: {len(final_output_content)}")
             self._health_monitor.record_agent_cycle(
@@ -3719,7 +3734,7 @@ class AgentCycleHandler:
             except Exception as health_error:
                 logger.error(f"CycleHandler: Error during Constitutional Guardian health monitoring for '{agent.agent_id}': {health_error}", exc_info=True)
         else:
-            logger.debug(f"CycleHandler: Skipping health monitoring for agent '{agent.agent_id}' due to provider-level error.")
+            logger.debug(f"CycleHandler: Skipping health monitoring for agent '{agent.agent_id}' due to a provider-level or key / rate-limit error.")
 
         if not context.is_provider_level_error:
             success_for_metrics = context.cycle_completed_successfully and not context.is_key_related_error

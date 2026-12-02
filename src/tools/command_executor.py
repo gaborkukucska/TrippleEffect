@@ -70,6 +70,10 @@ def projects_base_refusal(command: Any, cwd_path: Path, is_admin: bool) -> Optio
     return text + "Your project's files are in your working folder (scope 'shared'): write paths relative to it."
 
 
+# Round 6c: an address a program prints when it serves (any language): 'http://0.0.0.0:9090/', 'https://localhost:3000'
+_SERVED_ADDRESS_RE = re.compile(r"\bhttps?://[\w.\-\[\]:]+:\d{2,5}\S*", re.IGNORECASE)
+
+
 # Auto-background known long-running server commands if the agent forgot '&'.
 _SERVER_PATTERNS = [
     "python -m http.server", "python server.py", "python app.py",
@@ -357,9 +361,15 @@ class CommandExecutionTool(BaseTool):
                            + busy_loop_text(cpu_busy, result.stdout) + " Fix that loop in the code - running the command "
                            "again, with a longer timeout or with ' &', will not help.")
             else:
+                # Round 6c: say that nothing of it runs any more - 2026-12-02 11:51 the output "Server running at
+                # http://0.0.0.0:9090/" of a stopped server made admin_ai tell the user it was running
+                served = _SERVED_ADDRESS_RE.search(f"{result.stdout or ''}\n{result.stderr or ''}")
                 message = (
-                    f"Command execution timed out after {timeout:.0f} seconds and its process group was terminated. "
-                    "Interactive commands (nano, vim, input prompts) are not supported: stdin is closed. "
+                    f"Command execution timed out after {timeout:.0f} seconds and its process group was terminated: it "
+                    "is NOT running now - nothing it started is left running. "
+                    + (f"Its output shows it was serving ({served.group(0).rstrip('.,;:')}): that program was stopped with "
+                       "it. " if served else "")
+                    + "Interactive commands (nano, vim, input prompts) are not supported: stdin is closed. "
                     "To run a server or other long-running process, end the command with ' &' "
                     "(for example 'python server.py &'). The framework detaches it and writes its output "
                     "to a log file under '.te_background/' that you can read later."

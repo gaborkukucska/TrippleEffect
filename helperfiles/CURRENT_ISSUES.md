@@ -1,13 +1,20 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-12-02 (v2.53, after Round 6b; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-12-02 (v2.53, after Round 6c; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +62. The Admin AI told the user a stopped server was running; a message marked read was "answered"
+- **Severity:** High (P1)
+- **Description:** 2026-12-02 11:50-11:56 (Round 6b worked: admin_ai opened the finished Laptop_Snake_Multiplayer). It ran the server without ' &', the framework stopped it after 30 s, and admin_ai told the user "is running! ... http://localhost:9090" from the output it had printed before. The user's "There is nothing at http://0.0.0.0:9090/" was marked read (it left the history); admin_ai restarted the server in the background (it ran) and ended its turn without a word - Round 6b's check found no pending message. Also: 3 rate-limited cycles at start counted as empty replies (the Guardian cleared admin_ai's context), and opening the session started a new 17-minute audit by PM1.
+- **Status (Round 6c):** addresses of this computer in messages for the user are checked (`address_check.py`); the timeout message says nothing runs any more; the user's last message is kept on the Admin AI (`pending_for`); key / rate-limit errors are not health-recorded; sessions save the PMs' last audit times.
+- **Next step:** after a restart, ask the Admin AI to start a finished project: look for "address_check:" lines and the answer with a working address; check that no "Moved it to 'pm_audit'" follows the session's opening.
+- **Files:** `src/agents/address_check.py`, `src/agents/user_answer.py`, `src/agents/manager.py`, `src/agents/interaction_handler.py`, `src/agents/cycle_handler.py`, `src/agents/session_manager.py`, `src/tools/command_executor.py`, `tests/unit/test_round6c.py`
 
 ### +61. After a restart the Admin AI could not run a finished project and never answered
 - **Severity:** High (P1)

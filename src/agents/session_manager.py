@@ -65,7 +65,8 @@ class SessionManager:
             "agent_to_team": current_agent_to_team,
             "dynamic_agents_config": {},
             "agent_histories": {},
-            "agent_states": {} # NEW: To store workflow states
+            "agent_states": {}, # NEW: To store workflow states
+            "agent_audited_at": {}  # Round 6c: when each PM last entered pm_audit (assignable_work.project_needs_audit)
         }
 
         logger.info(f"Gathering data for save. Current Teams: {list(current_teams.keys())}. Agent Mappings: {len(current_agent_to_team)}")
@@ -80,6 +81,10 @@ class SessionManager:
             except TypeError as e:
                 logger.error(f"History for agent '{agent_id}' is not JSON serializable: {e}. Saving placeholder.")
                 session_data["agent_histories"][agent_id] = [{"role": "system", "content": f"[History Serialization Error: {e}]"}]
+
+            audited_at = getattr(agent, '_audited_at', None)
+            if isinstance(audited_at, (int, float)) and audited_at > 0:
+                session_data["agent_audited_at"][agent_id] = audited_at
 
             # Save workflow state if it exists (primarily for Admin AI)
             if hasattr(agent, 'state') and agent.state is not None:
@@ -148,6 +153,14 @@ class SessionManager:
             loaded_dynamic_configs = session_data.get("dynamic_agents_config", {})
             loaded_histories = session_data.get("agent_histories", {})
             loaded_states = session_data.get("agent_states", {}) # NEW: Load states
+            # Round 6c: when each PM was last audited. 2026-12-02 11:51:29 the finished Laptop_Snake_Multiplayer was opened
+            # and the watchdog sent PM1 into a new audit at once (the time of its audit that passed lived only in memory):
+            # 17 minutes of the laptop's model. A session file without the key (saved before Round 6c): what was
+            # finished when it was saved counts as audited.
+            loaded_audits = session_data.get("agent_audited_at")
+            if not isinstance(loaded_audits, dict):
+                saved_at = session_data.get("timestamp")
+                loaded_audits = None if not isinstance(saved_at, (int, float)) else saved_at
             logger.info(f"Loaded 'teams' keys: {list(loaded_teams_data.keys())}")
             logger.info(f"Loaded 'agent_to_team' keys: {list(loaded_agent_to_team_data.keys())}")
             logger.info(f"Loaded 'dynamic_agents_config' keys: {list(loaded_dynamic_configs.keys())}")
@@ -251,6 +264,10 @@ class SessionManager:
                      else:
                          agent.clear_history()
                          logger.debug(f"No saved history found for agent '{agent_id}', history reset.")
+
+                audited_at = loaded_audits.get(agent_id) if isinstance(loaded_audits, dict) else loaded_audits
+                if isinstance(audited_at, (int, float)) and audited_at > 0 and agent_id not in self._manager.bootstrap_agents:
+                    agent._audited_at = float(audited_at)
 
                 # Restore State (NEW)
                 state = loaded_states.get(agent_id)
