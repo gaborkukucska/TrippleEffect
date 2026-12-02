@@ -45,6 +45,31 @@ _CD_PREFIX_PATTERN = re.compile(
     re.IGNORECASE
 )
 
+# Round 6b: 'projects_base/...' in tool results stands for the folder of all projects (executor.workspace_relative_paths).
+# 2026-12-02 10:21-10:22 admin_ai ran `python projects_base/Laptop_Snake_Multiplayer/.../server.py &` six times, also as
+# '/projects_base/...' and '/home/tom/projects_base/...' ("can't open file ... No such file or directory").
+_PROJECTS_BASE_PATH_RE = re.compile(r"(?<![\w.-])/?projects_base(?=/|\s|$|['\"])")
+OPEN_SESSION_HINT = ("To run or test a saved project, open its session with system_help action 'open_session' (project, "
+                     "session); its workspace is then your 'shared' scope, with paths relative to it (e.g. "
+                     "'python src/main.py').")
+
+
+def projects_base_refusal(command: Any, cwd_path: Path, is_admin: bool) -> Optional[str]:
+    """Round 6b: why a command that uses a 'projects_base/...' path is not run (None when it uses none)."""
+    if not isinstance(command, str) or not _PROJECTS_BASE_PATH_RE.search(command):
+        return None
+    try:
+        if (Path(cwd_path) / "projects_base").exists():
+            return None  # a real folder of that name
+    except OSError:
+        pass
+    text = ("Not run: 'projects_base/...' is how tool results shorten the folder that holds all projects - it is not a "
+            "path a command can use. ")
+    if is_admin:
+        return text + OPEN_SESSION_HINT
+    return text + "Your project's files are in your working folder (scope 'shared'): write paths relative to it."
+
+
 # Auto-background known long-running server commands if the agent forgot '&'.
 _SERVER_PATTERNS = [
     "python -m http.server", "python server.py", "python app.py",
@@ -153,6 +178,7 @@ class CommandExecutionTool(BaseTool):
         **kwargs: Any
     ) -> Dict[str, Any]:
         from src.config.settings import settings
+        from src.agents.constants import BOOTSTRAP_AGENT_ID
 
         action = kwargs.get("action")
         command = kwargs.get("command")
@@ -174,7 +200,10 @@ class CommandExecutionTool(BaseTool):
             return {"status": "error", "message": "The 'command' parameter is required."}
 
         if scope not in ["private", "shared"]:
-            return {"status": "error", "message": "Invalid 'scope'. Must be 'private' or 'shared'."}
+            scope_message = "Invalid 'scope'. Must be 'private' or 'shared'."
+            if agent_id == BOOTSTRAP_AGENT_ID:  # Round 6b: 2026-12-02 10:20:47 admin_ai tried scope 'projects'
+                scope_message += " Commands do not run in the projects folder. " + OPEN_SESSION_HINT
+            return {"status": "error", "message": scope_message}
 
         # Enforce maximum timeout to prevent hanging the system
         if timeout > 300.0:
@@ -205,6 +234,11 @@ class CommandExecutionTool(BaseTool):
                 await asyncio.to_thread(cwd_path.mkdir, parents=True, exist_ok=True)
             except Exception as e:
                 return {"status": "error", "message": f"Could not create missing working directory {cwd_path}: {e}"}
+
+        base_refusal = projects_base_refusal(command, cwd_path, agent_id == BOOTSTRAP_AGENT_ID)  # Round 6b
+        if base_refusal:
+            logger.info(f"Agent {agent_id}: command with a 'projects_base/' path not run: '{command[:120]}'")
+            return {"status": "error", "message": base_refusal}
 
         original_command = command
         command = _CD_PREFIX_PATTERN.sub('', command).strip()

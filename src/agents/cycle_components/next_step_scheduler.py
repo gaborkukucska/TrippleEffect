@@ -705,6 +705,16 @@ class NextStepScheduler:
                     return
                 else:
                     logger.info(f"NextStepScheduler: Admin AI '{agent_id}' finished conversation turn cleanly without pending tool results.")
+                    # Round 6b: a turn that leaves the user's message unanswered gets one more turn; after a second silent
+                    # turn the user is told (src/agents/user_answer.py). 2026-12-02 10:22:56 admin_ai went to standby
+                    # after 54 tool calls without a word to the user, and again after the user's "?".
+                    if agent.status != AGENT_STATUS_ERROR and agent.status != AGENT_STATUS_AWAITING_USER_REVIEW_CG:
+                        from src.agents.user_answer import after_silent_turn
+                        if await after_silent_turn(self._manager, agent) == "nudged":
+                            agent.set_status(AGENT_STATUS_IDLE)
+                            await self._schedule_new_cycle(agent, 0)
+                            self._log_end_of_schedule_next_step(agent, "Path B-Admin-UnansweredUser")
+                            return
                     if agent.status != AGENT_STATUS_ERROR:
                         # Round 2b: keep a pending CG concern (2026-10-18 17:39 this reset made it unresolvable)
                         if not (agent.status == AGENT_STATUS_AWAITING_USER_REVIEW_CG and getattr(agent, 'cg_awaiting_user_decision', False)):

@@ -242,6 +242,25 @@ def watchdog_intervention_text(agent) -> str:
             f"completed your work here, call the 'request_state' tool with {states}.")
 
 
+def admin_user_waiting_note(agent) -> Optional[str]:
+    """
+    Round 6b: the watchdog's text for an Admin AI in conversation/standby whose user's message has no answer yet - carry
+    on, and tell the user when there is something to tell (src/agents/user_answer.py); None for every other agent.
+    """
+    try:
+        if str(getattr(agent, 'agent_type', '') or '') != AGENT_TYPE_ADMIN or \
+                getattr(agent, 'state', None) not in (ADMIN_STATE_CONVERSATION, ADMIN_STATE_STANDBY):
+            return None
+        from src.agents.user_answer import pending_user_message, tool_calls_since, user_waiting_note
+        history = getattr(agent, 'message_history', None)
+        message = pending_user_message(history)
+        if message is None:
+            return None
+        return user_waiting_note(message, tool_calls_since(history, message))
+    except Exception:
+        return None
+
+
 def excused_unusable_reply_for_guardian(agent) -> bool:
     """
     Round 2x: True if the Constitutional Guardian must not count the agent's last reply as "empty": it was cut off, its
@@ -1419,6 +1438,11 @@ class AgentCycleHandler:
                         logger.info(f"Watchdog: Cleaned {removed} stale watchdog messages from '{agent.agent_id}' history before injecting fresh one.")
                 
                 intervention_msg = watchdog_intervention_text(agent)  # Round 2x: the states of the agent's own role
+                # Round 6b: an Admin AI that is still answering the user is not sent to standby - it is reminded that the
+                # user waits (2026-12-02 10:22:53 this text made admin_ai request standby without a word to the user)
+                waiting_note = admin_user_waiting_note(agent)
+                if waiting_note:
+                    intervention_msg = waiting_note
                 # Round 3p: a worker whose task's files are complete is told so, and which work belongs to other tasks
                 from src.agents.task_focus import task_done_hint
                 done_hint = task_done_hint(self._manager, agent)

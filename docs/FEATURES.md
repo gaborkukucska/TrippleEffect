@@ -39,7 +39,7 @@
     *   `SendMessageTool`: Communicate between agents within a team or with Admin AI (using exact agent IDs).
     *   `WebSearchTool`: Search the web (uses SearXNG API if configured, falls back to DDG scraping). Now features an HTML web scraper for fetching readable text content and outgoing links from specific URLs.
     *   `AssetSearchTool`: Search and download open-source, royalty-free creative assets (sounds, 3D models, icons, photos, textures) from 7 supported sources directly into the shared workspace.
-    *   `SystemHelpTool`: Get current time (UTC), Search application logs.
+    *   `SystemHelpTool`: Get current time (UTC), Search application logs; list the saved project sessions and open one (Round 6b - the Admin AI can run and test a project finished before a restart; its PM and team come back).
     *   `KnowledgeBaseTool`: Save/Search distilled knowledge in the database. Now includes smarter keyword generation for saved thoughts and a `search_agent_thoughts` action.
     *   `ProjectManagementTool`: Add, list, modify, and complete project tasks (uses `tasklib` backend per session). **Assigns tasks via tags (`+agent_id`)** due to CLI UDA issues. Used primarily by the Project Manager agent.
     *   **Modular On-Demand Tool Help:** Implemented segmented `get_detailed_usage(sub_action=...)` in all major tools (`FileSystemTool`, `ProjectManagementTool`, `ManageTeamTool`). Agents can request action-specific help (e.g., just `read` or `add_task` docs) instead of the entire tool documentation. Error messages automatically include the relevant action's help context.
@@ -51,7 +51,8 @@
     *   Original agents are paused (status `AGENT_STATUS_AWAITING_USER_REVIEW_CG`) if a concern is raised by CG.
     *   Backend methods in `AgentManager` (`resolve_cg_concern_approve`, `stop`, `retry`) are implemented to handle user decisions on concerns.
     *   Enhanced with comprehensive agent health monitoring and recovery capabilities.
-*   **Session Persistence:** Save and load agent states, histories, team structures, and **project task data** (filesystem, including `tasklib` data with assignee tags).
+*   **Session Persistence:** Save and load agent states, histories, team structures, and **project task data** (filesystem, including `tasklib` data with assignee tags). The Admin AI can open a saved session itself (Round 6b, `system_help` action `open_session`).
+*   **No silent turns (Round 6b):** the Admin AI may use as many tools as it needs, but a turn that leaves the user's message unanswered gets one more turn to answer, and then a notice in the main chat.
 *   **Database Backend (SQLite):**
     *   Logs user, agent, tool, and system interactions.
     *   Stores long-term knowledge summaries and agent thoughts via `KnowledgeBaseTool`.

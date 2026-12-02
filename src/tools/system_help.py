@@ -17,28 +17,46 @@ logger = logging.getLogger(__name__)
 
 LOGS_DIRECTORY = BASE_DIR / "logs"
 
+SYSTEM_HELP_ACTIONS = ("get_time", "search_logs", "list_sessions", "open_session")
+
+
 class SystemHelpTool(BaseTool):
     name: str = "system_help"
     auth_level: str = "admin"
-    summary: Optional[str] = "Provides system time or searches logs. (Admin only)"
-    description: str = "Provides system-level information. Actions: 'get_time', 'search_logs'."
+    # Round 6b: + 'list_sessions' / 'open_session' - a saved project session becomes the open one (src/agents/session_open.py)
+    summary: Optional[str] = "Provides system time, searches logs, lists and opens saved project sessions. (Admin only)"
+    description: str = (
+        "Provides system-level information. Actions: 'get_time', 'search_logs', 'list_sessions' (the saved project sessions), "
+        "'open_session' (opens a saved session of a project - e.g. one finished before a restart: its workspace becomes your "
+        "'shared' scope, so you can read, run and test it there; its PM and team are back).")
     parameters: List[ToolParameter] = [
-        ToolParameter(name="action", type="string", description="The operation: 'get_time' or 'search_logs'.", required=True),
+        ToolParameter(name="action", type="string", description="The operation: 'get_time', 'search_logs', 'list_sessions' or 'open_session'.", required=True),
         ToolParameter(name="log_query", type="string", description="Text to search for in logs.", required=False),
         ToolParameter(name="max_log_lines", type="integer", description="Max log lines to return (default 20).", required=False),
         ToolParameter(name="agent_id_filter", type="string", description="Filter logs by agent ID.", required=False),
+        ToolParameter(name="project", type="string", description="open_session: the project's name (its folder).", required=False),
+        ToolParameter(name="session", type="string", description="open_session: the session's name (default: its latest session with work files).", required=False),
     ]
 
     async def execute(self, agent_id: str, manager: 'AgentManager', **kwargs: Any) -> Dict[str, Any]: # type: ignore[reportIncompatibleMethodOverride]
         action = kwargs.get("action")
-        if not action or action not in ["get_time", "search_logs"]:
-            return {"status": "error", "message": "Invalid action. Must be 'get_time' or 'search_logs'."}
+        if not action or action not in SYSTEM_HELP_ACTIONS:
+            return {"status": "error", "message": f"Invalid action. Must be one of: {', '.join(SYSTEM_HELP_ACTIONS)}."}
 
         try:
             if action == "get_time":
                 now_utc = datetime.datetime.now(datetime.timezone.utc)
                 formatted_time = now_utc.isoformat(sep=' ', timespec='seconds')
                 return {"status": "success", "time": formatted_time}
+
+            elif action == "list_sessions":  # Round 6b
+                from src.agents.session_open import list_sessions_text
+                from src.config.settings import settings
+                return {"status": "success", "message": list_sessions_text(manager, settings.PROJECTS_BASE_DIR)}
+
+            elif action == "open_session":  # Round 6b
+                from src.agents.session_open import open_session
+                return await open_session(manager, kwargs.get("project"), kwargs.get("session"), opener_id=agent_id)
 
             elif action == "search_logs":
                 log_query = kwargs.get("log_query")
@@ -126,7 +144,29 @@ class SystemHelpTool(BaseTool):
                 "  \"agent_id_filter\": \"admin_ai\"\n"
                 "}\n"
                 "```\n"
-            )
+            ),
+            "list_sessions": (
+                "\n**Action: list_sessions**\n"
+                "Lists the saved project sessions (latest first) with their number of work files; the open one is marked.\n\n"
+                "**Parameters:** None\n"
+            ),
+            "open_session": (
+                "\n**Action: open_session**\n"
+                "Opens a saved session of a project, like the UI's Load Session: its workspace becomes your 'shared' scope "
+                "(file_system and command_executor, paths relative to it), its task list the one project_management shows, and "
+                "its PM and team are back (idle). Your own conversation stays as it is. Refused while agents of the open project "
+                "are working or a project plan waits for approval.\n\n"
+                "**Parameters:**\n"
+                "* `project` (string, required): the project's name, as list_sessions shows it.\n"
+                "* `session` (string, optional): the session's name; default: the project's latest session with work files.\n\n"
+                "**Example JSON:**\n"
+                "```json\n"
+                "{\n"
+                "  \"action\": \"open_session\",\n"
+                "  \"project\": \"My_Project\"\n"
+                "}\n"
+                "```\n"
+            ),
         }
 
         if sub_action and sub_action in action_details:

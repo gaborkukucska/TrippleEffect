@@ -347,12 +347,14 @@ class AgentManager:
             return
 
         # Default message handling for Admin AI
+        # Round 6b: marked as typed by the user - the framework sees whether it was answered (src/agents/user_answer.py)
+        from src.agents.user_answer import user_message
         if admin_agent.status == AGENT_STATUS_IDLE:
-            admin_agent.message_history.append({"role": "user", "content": message})
+            admin_agent.message_history.append(user_message(message))
             await self.schedule_cycle(admin_agent, 0)
         else:
             # Append to history even if busy, so it's there when it becomes idle
-            admin_agent.message_history.append({"role": "user", "content": message})
+            admin_agent.message_history.append(user_message(message))
             await self.push_agent_status_update(admin_agent.agent_id) # Update UI that it's busy
             await self.send_to_ui({
                 "type": "status",
@@ -439,8 +441,11 @@ class AgentManager:
         if not self.current_session_db_id: return True, f"{fs_message} but failed to update database session record."
         return True, f"{fs_message} Session context and DB record updated."
 
-    async def load_session(self, project_name: str, session_name: str) -> Tuple[bool, str]:
-        fs_success, fs_message = await self.session_manager.load_session(project_name, session_name)
+    async def load_session(self, project_name: str, session_name: str, preserve_agent_ids: Optional[List[str]] = None,
+                           keep_chat: bool = False) -> Tuple[bool, str]:
+        # Round 6b: preserve_agent_ids / keep_chat - the Admin AI opens a saved session itself (src/agents/session_open.py)
+        fs_success, fs_message = await self.session_manager.load_session(
+            project_name, session_name, preserve_agent_ids=preserve_agent_ids, keep_chat=keep_chat)
         if not fs_success: return False, fs_message
         await self.set_project_session_context(project_name, session_name, loading=True)
         if not self.current_session_db_id: fs_message += " (Warning: DB session record not found/created)"

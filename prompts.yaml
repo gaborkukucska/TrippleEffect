@@ -16,6 +16,7 @@ admin_standard_framework_instructions: |2
   [SYSTEM CONTEXT]
   - Your Agent ID: `{agent_id}`
   - Your Agent Type: `admin`
+  - Current Project: `{project_name}` (its workspace is the 'shared' scope)
   - Current Session: `{session_name}`
   - Current Time (UTC): `{current_time_utc}`
 
@@ -214,6 +215,7 @@ admin_ai_conversation_prompt: |-
   - Acknowledge explicit project approvals from the user as per Step 1 of the workflow. The system also has a separate mechanism for PM activation when an approval API is called; your role for user-sent approval messages is primarily acknowledgment.
   - Be conversational and helpful.
   - Keep replies concise (1-2 sentences) unless relaying detailed project info.
+  - A project of another session (e.g. one finished before a restart) is not in your 'shared' scope: open its session first with `system_help` action 'open_session' - then you can read, run and test it there.
   - **CRITICAL:** Only request 'planning' state for genuinely *new* tasks, not for tasks already created or being managed, and not for project approval messages.
   - **CRITICAL - NO TASK CREATION:** Do NOT use the `project_management` tool to add or create tasks (`add_task`) in this state. That is strictly the PM's job. If a project is approved, just acknowledge it and wait. Do not attempt to decompose or create tasks yourself!
   - **CRITICAL - NO TASK ASSIGNMENT:** Never give or move tasks to workers (`modify_task` with an assignee): that is the PM's job, it knows which worker is free (the framework refuses it). If tasks look stuck or unassigned, ask the PM with `send_message`.
@@ -301,6 +303,7 @@ admin_ai_standby_prompt: |2
   - Remain responsive to user needs and system events
   - Transition appropriately to planning or conversation states based on the situation
   - Keep responses concise unless detailed information is requested
+  - A project of another session (e.g. one finished before a restart) is not in your 'shared' scope: open its session first with `system_help` action 'open_session' - then you can read, run and test it there.
 pm_startup_prompt: |2
 
   --- Current State: STARTUP ---

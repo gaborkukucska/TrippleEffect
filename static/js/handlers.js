@@ -111,7 +111,8 @@ export const handleWebSocketMessage = (data) => {
              triggerStatusRedraw = true;
         } else if (messageType === 'system_event' && data.event === 'session_loaded') {
             console.log("Handler: Handling session_loaded event.");
-            if (DOM.conversationArea) {
+            // Round 6b: the Admin AI opened the session in the middle of a conversation - the chat stays
+            if (DOM.conversationArea && !data.keep_chat) {
                 DOM.conversationArea.innerHTML = ''; // Clear chat
                 clearStoredMessages(); // Clear persisted messages for new session
                 
@@ -385,6 +386,13 @@ export const handleWebSocketMessage = (data) => {
                 displayContent = escapeHTML(data.content || 'The model server answers again.');
                 displayAgentId = 'system';
                 displayType = 'system_confirmation';
+                targetAreaId = 'conversation-area';
+                break;
+            // --- Round 6b: a framework notice for the user (e.g. the Admin AI ended its turn without an answer) ---
+            case 'framework_notice':
+                displayContent = escapeHTML(data.content || '');
+                displayAgentId = 'system';
+                displayType = 'error';
                 targetAreaId = 'conversation-area';
                 break;
             // --- Round 5r: the computer was asleep (the agents were frozen, no hang) ---

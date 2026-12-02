@@ -4,7 +4,7 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Tuple, Optional, Dict, List, Any
+from typing import TYPE_CHECKING, Tuple, Optional, Dict, List, Any, Iterable
 
 # Import settings for project base directory
 from src.config.settings import settings
@@ -120,8 +120,14 @@ class SessionManager:
             return False, f"Error saving session file: {e}"
 
 
-    async def load_session(self, project_name: str, session_name: str) -> Tuple[bool, str]:
-        """Loads dynamic agents, teams, and histories from a saved session file."""
+    async def load_session(self, project_name: str, session_name: str, preserve_agent_ids: Optional[Iterable[str]] = None,
+                           keep_chat: bool = False) -> Tuple[bool, str]:
+        """
+        Loads dynamic agents, teams, and histories from a saved session file.
+        Round 6b: the agents in preserve_agent_ids keep their history, state and status (the Admin AI that opens a session
+        in the middle of its turn keeps the user's request); keep_chat=True asks the UI not to clear the main chat.
+        """
+        preserved = {str(agent_id) for agent_id in (preserve_agent_ids or [])}
         # BOOTSTRAP_AGENT_ID is now imported at the module level
 
         session_file_path = settings.PROJECTS_BASE_DIR / project_name / session_name / "agent_session_data.json"
@@ -171,7 +177,9 @@ class SessionManager:
                      # Only clear history if this is during actual session loading, not during normal operation
                      # Check if the Admin AI has meaningful history that should be preserved
                      agent = self._manager.agents[boot_id]
-                     if boot_id == BOOTSTRAP_AGENT_ID and len(agent.message_history) > 1:
+                     if boot_id in preserved:
+                         logger.info(f"Keeping the history of '{boot_id}' as it is (it opened this session).")
+                     elif boot_id == BOOTSTRAP_AGENT_ID and len(agent.message_history) > 1:
                          # Admin AI has meaningful history - preserve it during session operations
                          logger.info(f"Preserving Admin AI history during session operation (length: {len(agent.message_history)})")
                      else:
@@ -224,6 +232,8 @@ class SessionManager:
             for agent_id in all_recreated_or_bootstrap_ids:
                 agent = self._manager.agents.get(agent_id)
                 if not agent: continue # Should not happen, but safety check
+                if agent_id in preserved:
+                    continue  # Round 6b: history, state and status stay as they are
 
                 # Restore History
                 history = loaded_histories.get(agent_id)
@@ -275,7 +285,10 @@ class SessionManager:
             load_message = f"Session '{session_name}' loaded. {successful_creations} dynamic agents recreated."
             if failed_creations: load_message += f" Failed to recreate {len(failed_creations)} agents."
             if BOOTSTRAP_AGENT_ID not in self._manager.agents: load_message += " CRITICAL WARNING: Admin AI instance seems missing!"
-            await self._manager.send_to_ui({"type": "system_event", "event": "session_loaded", "project": project_name, "session": session_name, "message": load_message})
+            loaded_event = {"type": "system_event", "event": "session_loaded", "project": project_name, "session": session_name, "message": load_message}
+            if keep_chat:
+                loaded_event["keep_chat"] = True  # Round 6b
+            await self._manager.send_to_ui(loaded_event)
             logger.debug(f"LOAD_DEBUG (End of Load Function): Agents keys = {list(self._manager.agents.keys())}")
             logger.info(f"Session load process complete for '{project_name}/{session_name}'.")
             return True, load_message

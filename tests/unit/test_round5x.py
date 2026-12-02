@@ -117,7 +117,7 @@ def test_the_pm_the_admin_ai_and_the_user_are_told():
     assert admin_text.startswith(f"[Framework Escalation] W2 is STUCK on task ef2cb938 ('{TASK}'): 4 times")
     assert "Its PM PM1 was told and the task is still stuck." in admin_text
     assert "Decide what happens to this task: tell PM1 what to change" in admin_text and "or ask the user" in admin_text
-    assert len(ui) == 1 and ui[0]["type"] == "system_event"
+    assert len(ui) == 1 and ui[0]["type"] == "framework_notice"  # Round 6b: shown in the main chat
     notice = ui[0]["content"]
     assert notice.startswith(f"[Needs your decision] W2 is STUCK on task ef2cb938 ('{TASK}'): 6 times")
     assert "PM1 and the Admin AI were told; it is still stuck." in notice and "The other agents keep working." in notice

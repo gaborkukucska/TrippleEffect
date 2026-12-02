@@ -1087,9 +1087,11 @@ class FileSystemTool(BaseTool):
         filename, note_f = self._strip_path_annotation(base_path, filename)
         relative_path, note_p = self._strip_path_annotation(base_path, relative_path)
         destination_path, note_d = self._strip_path_annotation(base_path, destination_path)
-        filename, root_f = self._strip_workspace_root(base_path, filename)  # Round 6a
-        relative_path, root_p = self._strip_workspace_root(base_path, relative_path)
-        destination_path, root_d = self._strip_workspace_root(base_path, destination_path)
+        root_f = root_p = root_d = None
+        if scope != "projects":  # Round 6b: under 'projects' a project's 'shared_workspace' folder is a real path
+            filename, root_f = self._strip_workspace_root(base_path, filename)  # Round 6a
+            relative_path, root_p = self._strip_workspace_root(base_path, relative_path)
+            destination_path, root_d = self._strip_workspace_root(base_path, destination_path)
         for note in (note_f, note_p, note_d, root_f, root_p, root_d):
             if note and note not in path_notes:
                 path_notes.append(note)

@@ -1,13 +1,20 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-12-02 (v2.53, after Round 6a; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-12-02 (v2.53, after Round 6b; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +61. After a restart the Admin AI could not run a finished project and never answered
+- **Severity:** High (P1)
+- **Description:** 2026-12-02 10:19-10:25 (after a restart; the open session was the new, empty DefaultProject one) the user asked the Admin AI to start the game finished in the run before. It found the files with file_system scope 'projects' but command_executor runs only in its sandbox or the open session's workspace; `projects_base/...` paths from tool results are no real paths. 54 tool calls later the watchdog told it to request 'admin_standby' and it did, silently - also after the user's "?".
+- **Status (Round 6b):** `system_help` `list_sessions` / `open_session` (the UI's Load Session for the Admin AI; it keeps its conversation, the chat stays); the Admin AI's prompt names the current project; `projects_base/` paths are refused with the way to open a session; a silent end of turn gets one more turn, then a notice for the user in the main chat; the watchdog reminds instead of sending it to standby. Round 6a's bug fixed: `/workspace` stripping no longer applies to scope 'projects'.
+- **Next step:** after a restart, ask the Admin AI to start a finished project: check "session_open: opened", the server start in the shared scope and the answer with the address.
+- **Files:** `src/agents/session_open.py`, `src/agents/user_answer.py`, `src/agents/session_manager.py`, `src/agents/manager.py`, `src/tools/system_help.py`, `src/tools/command_executor.py`, `src/tools/file_system.py`, `src/agents/cycle_components/next_step_scheduler.py`, `src/agents/cycle_handler.py`, `src/agents/task_escalation.py`, `prompts.yaml`, `static/js/handlers.js`, `tests/unit/test_round6b.py`
 
 ### +60. The Admin AI ended its turn after a failed tool call; agents invented /workspace paths
 - **Severity:** High (P1)
@@ -19,7 +26,7 @@
 ### +59. A task that could not succeed as written was only ever escalated to the PM
 - **Severity:** High (P1)
 - **Description:** 2026-12-01 17:08-18:55 W2's "Write pytest tests for client game mechanics in tests/test_client/test_client.py" (the client is public/client.js) was refused 10 times and W2 was forced to report 6 times; PM1 was told twice and kept advising; nobody else heard of it until the user stopped the run.
-- **Status (Round 5x):** a stuck task (forced reports + refusals for a problem already refused) goes to its PM at 2, the Admin AI at 4 and the user at 6 (a UI notice, nothing paused). No language-specific advice was added (the user's direction: TrippleEffect must work with any codebase).
+- **Status (Round 5x):** a stuck task (forced reports + refusals for a problem already refused) goes to its PM at 2, the Admin AI at 4 and the user at 6 (a UI notice, nothing paused; Round 6b: shown in the main chat, it was in the internal comms panel). No language-specific advice was added (the user's direction: TrippleEffect must work with any codebase).
 - **Open (direction from the user):** the agents' context must always carry the critical facts, so that they decide well without hand holding - e.g. consistent names, URLs and ports across files, kept with good development hygiene (git: a commit per finished task, the diff of a task in its review). To be planned.
 - **Round 5y:** the 2026-12-01 19:42 run told the PM, the Admin AI and the user within 4 minutes while the PM's fix was under way; a rung after the first now waits 10 minutes after the one before.
 - **Next step:** check the next run for "told its PM" / "told the Admin AI" / "told the USER" lines, their times, and what the Admin AI decided.

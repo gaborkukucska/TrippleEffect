@@ -250,7 +250,8 @@ async def escalate(manager: Any, agent: Any, task_id: str, count: int, rung: str
             text = user_notice(agent, task_id, count, pm_id, error, description)
             send = getattr(manager, "send_to_ui", None)
             if send is not None:
-                await send({"type": "system_event", "agent_id": "system", "message": text, "content": text})
+                # Round 6b: in the main chat (a 'system_event' was shown only in the internal comms panel)
+                await send({"type": "framework_notice", "agent_id": "system", "message": text, "content": text})
             logger.warning(f"task_escalation: '{agent.agent_id}' stuck {count}x on {task_id} - told the USER: {text}")
             return "user"
     except Exception as err:

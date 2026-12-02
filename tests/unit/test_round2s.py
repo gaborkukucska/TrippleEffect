@@ -125,7 +125,9 @@ def test_other_messages_still_go_to_admin(tmp_path, monkeypatch, case):
     manager, admin = _manager(tmp_path, monkeypatch, *pms)
     text = "continue with the leaderboard please" if case == "not_a_choice" else "continue"
     _say(manager, text)
-    assert manager.scheduled == ["admin_ai"] and admin.message_history[-1] == {"role": "user", "content": text}
+    last = admin.message_history[-1]
+    assert manager.scheduled == ["admin_ai"] and {"role": last["role"], "content": last["content"]} == {"role": "user", "content": text}
+    assert last["from_user"] is True  # Round 6b: marked as typed by the user
     assert all(pm._awaiting_project_approval == (case != "no_waiting_plan") for pm in pms)
 
 
