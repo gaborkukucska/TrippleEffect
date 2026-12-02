@@ -1,13 +1,20 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-12-02 (v2.53, after Round 6d; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-12-02 (v2.53, after Round 6e; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +64. The game page loaded but "Start Game" did nothing; the plan card counted as no answer
+- **Severity:** High (P1)
+- **Description:** 2026-12-02 14:13-16:14 (Laptop_Snake_Multiplayer). `public/client.js` (a module) imported `/src/snake.js`; `server.js` sent only `public/`, so the browser got 404, the module never ran and no button had a handler. Round 5w checked only the page's `<script src>` / stylesheet files, and the checks of 14:59-15:18 all found the server already running, where only GET / was judged. Separately, the plan shown as the approval card at 14:15:26 counted as no answer: the Admin AI got a silent-turn note, switched itself to `work`, tried to write `src/snake.js` of PM1's project (refused twice), and the user was told at 14:17:15 that it had not answered.
+- **Status (Round 6e):** imports of page scripts are followed (`script_imports`, `page_asset_paths`); the running-copy path checks the page's files; a workflow card of the Admin AI answers the user (`answered_by_framework`).
+- **Still open (seen in the same run, not yet handled by the framework):** the server hand-rolled a WebSocket upgrade with no frame decoding (it can never read a browser's message; the `ws` package it lists was unused); `const playerId` / `const leaderboard` are reassigned (TypeError at run time); the game loop has no food or collision; the Admin AI's answer to "what is the URL" gave the steps to find the laptop's address instead of the address itself.
+- **Files:** `src/utils/program_run_check.py`, `src/agents/user_answer.py`, `src/agents/cycle_handler.py`, `tests/unit/test_round6e.py`
 
 ### +63. The user's messages were acknowledged instead of answered; no welcome after a restart
 - **Severity:** High (P1) - a regression of Round 6b

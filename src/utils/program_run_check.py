@@ -407,6 +407,36 @@ def served_page(root: Any, pages: List[str], body_start: str) -> Optional[str]:
     return None
 
 
+# Round 6e: the local files a page's module script imports - `import ... from '/src/snake.js'`, `import './x.js'`,
+# `export ... from '...'`, `import('...')`. A bare name ('ws', 'react') is a package, not a file the server sends.
+_IMPORT_SPEC_RE = re.compile(
+    r"""(?:^|[;\n}])\s*(?:import|export)\s+(?:[\w$*{}\s,]+?\s+from\s+)?(["'])([^"'\n]+)\1"""
+    r"""|\bimport\s*\(\s*(["'])([^"'\n]+)\3\s*\)""")
+_LOCAL_IMPORT_RE = re.compile(r"^(?:/|\./|\.\./)")
+PAGE_ASSETS_MAX = 8
+
+
+def _project_file(root: Path, page_dir: Path, local: str, base: Optional[Path] = None) -> Optional[Path]:
+    """The project's file behind an address a page or a script uses (None when the project has none)."""
+    if local.startswith("/"):
+        candidates = [page_dir / local.lstrip("/"), root / "public" / local.lstrip("/"), root / local.lstrip("/")]
+    else:
+        candidates = [(base or page_dir) / local]
+    return next((candidate for candidate in candidates if candidate.is_file()), None)
+
+
+def script_imports(text: str) -> List[str]:
+    """Round 6e: the local addresses a JavaScript module imports, in order (comments left out)."""
+    code = re.sub(r"/\*.*?\*/", " ", str(text or ""), flags=re.DOTALL)
+    code = re.sub(r"(?m)^\s*//.*$", "", code)
+    found: List[str] = []
+    for match in _IMPORT_SPEC_RE.finditer(code):
+        spec = (match.group(2) or match.group(4) or "").strip()
+        if spec and _LOCAL_IMPORT_RE.match(spec) and spec not in found:
+            found.append(spec)
+    return found
+
+
 def page_asset_paths(root: Any, page: str) -> List[Tuple[str, str]]:
     """
     Round 5w: (the address as the page writes it, the path a browser asks the server for) of the local <script src> and
@@ -414,27 +444,59 @@ def page_asset_paths(root: Any, page: str) -> List[Tuple[str, str]]:
     not the page's folder in the project: 2026-12-01 src/ui/index.html loaded `../client/client.js`, the server sent
     src/ui/ for GET / - so the browser asked for /client/client.js, which the server did not have (404), and the game
     could not run, while every file existed.
+
+    Round 6e: also the files those scripts IMPORT (ES modules, followed further), resolved against the SCRIPT's address,
+    as '<address> (imported by <file>)'. 2026-12-02 public/client.js (sent at /client.js) imported '/src/snake.js'; the
+    server sent only public/, so the browser got 404 for /src/snake.js, the module did not run at all and "Start Game"
+    did nothing - while the page and client.js were both sent and the run check passed.
     """
     from urllib.parse import urljoin, urlsplit
     from src.utils.product_check import _SCRIPT_TAG_RE
-    text = _read(Path(root) / page)
+    root_path = Path(root)
+    text = _read(root_path / page)
+    page_dir = (root_path / page).parent
     specs = [m.group(3) for m in _SCRIPT_TAG_RE.finditer(text)] + [m.group(2) for m in _STYLESHEET_RE.finditer(text)]
     found: List[Tuple[str, str]] = []
+    scripts: List[Tuple[Path, str]] = []   # (the project's file, the address the browser asks for)
+
+    def url_path(address: str, base: str = "http://localhost/") -> str:
+        parts = urlsplit(urljoin(base, address))
+        return parts.path + (f"?{parts.query}" if parts.query else "")
+
     for spec in specs:
         spec = spec.split("#")[0].strip()
         if not spec or re.match(r"^(?:[a-z][a-z0-9+.-]*:|//)", spec, re.IGNORECASE) or "{" in spec or "$" in spec:
             continue  # another site, data: / javascript:, or a template
-        local = spec.split("?")[0]
-        page_dir = (Path(root) / page).parent
-        candidates = [page_dir / local.lstrip("/"), Path(root) / "public" / local.lstrip("/"), Path(root) / local.lstrip("/")] \
-            if local.startswith("/") else [page_dir / local]
-        if not any(candidate.is_file() for candidate in candidates):
+        file = _project_file(root_path, page_dir, spec.split("?")[0])
+        if file is None:
             continue  # a file the project does not have: its own problem (project_links_check), not the server's
-        parts = urlsplit(urljoin("http://localhost/", spec))
-        path = parts.path + (f"?{parts.query}" if parts.query else "")
+        path = url_path(spec)
         if path and (spec, path) not in found:
             found.append((spec, path))
-    return found[:8]
+            if file.suffix.lower() in (".js", ".mjs"):
+                scripts.append((file, path))
+
+    seen_files = {file for file, _ in scripts}
+    while scripts and len(found) < PAGE_ASSETS_MAX:
+        file, address = scripts.pop(0)
+        for spec in script_imports(_read(file)):
+            target = _project_file(root_path, page_dir, spec.split("?")[0], base=file.parent)
+            if target is None:
+                continue  # the project has no such file: project_links_check's finding
+            path = url_path(spec, f"http://localhost{address}")
+            try:
+                importer = file.relative_to(root_path).as_posix()
+            except ValueError:
+                importer = file.name
+            label = f"{spec} (imported by {importer})"
+            if path and all(path != known for _, known in found):
+                found.append((label, path))
+                if target not in seen_files and target.suffix.lower() in (".js", ".mjs"):
+                    seen_files.add(target)
+                    scripts.append((target, path))
+            if len(found) >= PAGE_ASSETS_MAX:
+                break
+    return found[:PAGE_ASSETS_MAX]
 
 
 async def missing_page_assets(port: int, root: Any, page: str) -> List[Tuple[str, str, Optional[int]]]:
@@ -461,9 +523,15 @@ def page_assets_problem(port: int, page: str, missing: List[Tuple[str, str, Opti
     if top and "express" in source:
         example = (f" (with express, e.g. `app.use('{top}', express.static(path.join(__dirname, '..', '{top.strip('/')}')))`"
                    " - the folder's path seen from the server file)")
+    imports_note = ""
+    if any("(imported by " in spec for spec, _, _ in missing):
+        # Round 6e: a module's import is resolved against the SCRIPT's address; one missing import stops the whole module
+        imports_note = (" An `import` in a module script is resolved against the SCRIPT's address, and one import the "
+                        "browser cannot load stops the WHOLE module: none of its code runs (its buttons do nothing).")
     return (f"the server runs and sends the page {page} for GET /, but not the files the page loads: {listed}. A browser "
             f"resolves these addresses against the page's ADDRESS (http://localhost:{port}/), not against the page's "
-            "folder in the project, so the page loads without them and the game does not run. Make the server send each "
+            f"folder in the project, so the page loads without them and the game does not run.{imports_note} Make the "
+            "server send each "
             f"file at the address the browser asks for{example}, or keep the page's files in the folder the server sends "
             "and load them with addresses from there. Check it with `curl -s -o /dev/null -w '%{http_code}' "
             f"http://localhost:{port}{first}` after starting the server with command_executor (' &' at the end).")
@@ -993,7 +1061,16 @@ async def program_run_problem(workspace: Any, agent_id: str = "framework") -> Op
             busy_port = _port_from_output(output) or port
             if pages and busy_port and port_owner_in_workspace(busy_port, root):
                 logger.info(f"program_run_check: the project's own server runs on port {busy_port}; checking its page.")
-                return _page_problem(await _http_probe(busy_port), busy_port, pages, root=root, entry=entry)
+                answer = await _http_probe(busy_port)
+                problem = _page_problem(answer, busy_port, pages, root=root, entry=entry)
+                if problem is None and answer and answer[0] == 200 and "html" in answer[1].lower() and answer[2]:
+                    # Round 6e: the page's files too, as on a fresh start (Round 5w). 2026-12-02 14:59-15:18 every check of
+                    # the game found the server already running and passed: its client.js imported /src/snake.js (404).
+                    page = served_page(root, pages, answer[2])
+                    if page:
+                        problem = page_assets_problem(busy_port, page, await missing_page_assets(busy_port, root, page),
+                                                      root, entry)
+                return problem
             logger.info(f"program_run_check: `{command}` found its port in use (another copy runs?); not judged.")
             return None
         if result.status == "completed" and (result.returncode == 127 or _MISSING_TOOL_RE.search(output)):

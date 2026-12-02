@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 USER_MESSAGE_KEY = "from_user"
 USER_MESSAGE_ID_KEY = "user_message_id"   # Round 6d: not 'message_id' - the user's message is no message between agents
+ANSWERED_BY_KEY = "answered_by"           # Round 6e: what the framework showed the user for this message (a plan card)
 WAITING_ATTR = "_user_waiting"   # Round 6c: the user's last message, kept on the Admin AI (the history may drop it)
 FRAMEWORK_NOTICE_TYPE = "framework_notice"   # a framework message for the user's main chat (static/js/handlers.js)
 QUOTE_CHARS = 160
@@ -98,6 +99,8 @@ def pending_user_message(history: Any, waiting: Optional[Dict[str, Any]] = None)
             if _answers_user(message):
                 return None
             if message.get("role") == "user" and message.get(USER_MESSAGE_KEY):
+                if message.get(ANSWERED_BY_KEY):
+                    return None  # Round 6e: answered by what the framework showed the user (answered_by_framework)
                 return waiting if waiting is not None else message  # the latest the user typed
             if waiting is not None and _marks_read(message, waiting):
                 return waiting
@@ -119,6 +122,26 @@ def pending_for(agent: Any) -> Optional[Dict[str, Any]]:
         except Exception:
             pass
     return message
+
+
+def answered_by_framework(agent: Any, what: str) -> bool:
+    """
+    Round 6e: the user's last typed message was answered by something the framework showed them for the Admin AI - the
+    project plan card ('project_pending_approval') of its project_creation workflow, the card of project_update. Nothing
+    of that is in the Admin AI's history as a text reply, so 2026-12-02 14:15:26 its plan counted as no answer: it got
+    "Your turn ended without an answer", switched itself to 'work' and began writing the game PM1 was to build (refused
+    twice), and at 14:17:15 the user was told the Admin AI had not answered - with the plan on the screen.
+    Marks the message (ANSWERED_BY_KEY) and forgets the waiting one; True when there was one.
+    """
+    try:
+        setattr(agent, WAITING_ATTR, None)
+        for message in reversed(list(getattr(agent, "message_history", None) or [])):
+            if isinstance(message, dict) and message.get("role") == "user" and message.get(USER_MESSAGE_KEY):
+                message[ANSWERED_BY_KEY] = str(what or "framework")
+                return True
+    except Exception as err:
+        logger.debug(f"user_answer: could not mark the user's message answered: {err}")
+    return False
 
 
 def _marks_read(message: Dict[str, Any], waiting: Dict[str, Any]) -> bool:

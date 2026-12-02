@@ -1674,7 +1674,14 @@ class AgentCycleHandler:
                         logger.info(f"CycleHandler '{agent.agent_id}': Processing workflow result for '{workflow_result.workflow_name}'. Success: {workflow_result.success}")
                         if workflow_result.next_agent_state: self._manager.workflow_manager.change_state(agent, workflow_result.next_agent_state)
                         if workflow_result.next_agent_status: agent.set_status(workflow_result.next_agent_status)
-                        if workflow_result.ui_message_data: await self._manager.send_to_ui(workflow_result.ui_message_data)
+                        if workflow_result.ui_message_data:
+                            await self._manager.send_to_ui(workflow_result.ui_message_data)
+                            if str(getattr(agent, 'agent_type', '') or '') == AGENT_TYPE_ADMIN:
+                                # Round 6e: the card the user now sees (the plan to approve) answers their message
+                                from src.agents.user_answer import answered_by_framework
+                                card = workflow_result.ui_message_data
+                                answered_by_framework(agent, str((card.get('type') if isinstance(card, dict) else None)
+                                                                 or workflow_result.workflow_name))
 
                         # (Framework Notification for Admin AI was removed to prevent redundant greetings)
 
