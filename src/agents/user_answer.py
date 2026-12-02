@@ -20,6 +20,20 @@ a word to the user. The user typed "?" and admin_ai went to standby again, silen
 * the cycles watchdog does not send an Admin AI that is answering the user to standby: it reminds it that the user is
   waiting (user_waiting_note()) and lets it carry on.
 
+Round 6d (runs of 2026-12-02 11:47 and 12:44): the user's message is NOT a message between agents. Round 6b gave it a
+`message_id`, so message_delivery.new_messages_block() listed it under "[NEW MESSAGE(S) FOR YOU]" with "answer with
+send_message ... then acknowledge it with mark_message_read". The Admin AI then acknowledged the user's messages instead of
+answering them: 11:49:02 and 12:46:19 it answered the startup greeting with mark_message_read, 11:55:43 it marked the
+user's "There is nothing at http://0.0.0.0:9090/" read (the message left its history). At 12:46:19 its welcome text came in
+the same reply as that call - text written next to a tool call goes to the internal comms panel, never to the main chat -
+and the user saw no greeting at all. Now:
+
+* the id of a typed message is USER_MESSAGE_ID_KEY ('user_message_id'): the inter-agent message machinery (unread lists,
+  mark_message_read, the read-message filter) keys on 'message_id' and no longer sees it; a history saved by Rounds 6b / 6c
+  (its user messages carry 'message_id') is still read (message_delivery / tool_activity skip USER_MESSAGE_KEY entries);
+* only what the user SAW answers them: an assistant text counts when it came without tool calls (a text reply, shown in
+  the main chat); text written next to tool calls is not shown to the user and is no answer.
+
 Never raises into the caller.
 """
 import logging
@@ -30,6 +44,7 @@ from typing import Any, Dict, List, Optional
 logger = logging.getLogger(__name__)
 
 USER_MESSAGE_KEY = "from_user"
+USER_MESSAGE_ID_KEY = "user_message_id"   # Round 6d: not 'message_id' - the user's message is no message between agents
 WAITING_ATTR = "_user_waiting"   # Round 6c: the user's last message, kept on the Admin AI (the history may drop it)
 FRAMEWORK_NOTICE_TYPE = "framework_notice"   # a framework message for the user's main chat (static/js/handlers.js)
 QUOTE_CHARS = 160
@@ -40,7 +55,18 @@ _THINK_RE = re.compile(r"<think>.*?(?:</think>|$)", re.IGNORECASE | re.DOTALL)
 def user_message(text: str) -> Dict[str, Any]:
     """The history entry of a message the user typed."""
     return {"role": "user", "content": text, USER_MESSAGE_KEY: True,
-            "message_id": f"user_{int(time.time() * 1000)}"}
+            USER_MESSAGE_ID_KEY: f"user_{int(time.time() * 1000)}"}
+
+
+def is_user_message(message: Any) -> bool:
+    """Round 6d: True for a message the user typed (also one saved by Rounds 6b / 6c with a 'message_id')."""
+    return isinstance(message, dict) and message.get("role") == "user" and bool(message.get(USER_MESSAGE_KEY))
+
+
+def _message_id(message: Dict[str, Any]) -> Optional[str]:
+    """The id of a typed message; a history saved by Rounds 6b / 6c kept it as 'message_id'."""
+    value = message.get(USER_MESSAGE_ID_KEY) or message.get("message_id")
+    return str(value) if value else None
 
 
 def _visible_text(content: Any) -> str:
@@ -50,7 +76,9 @@ def _visible_text(content: Any) -> str:
 def _answers_user(message: Dict[str, Any]) -> bool:
     role = message.get("role")
     if role == "assistant":
-        return bool(_visible_text(message.get("content")))
+        # Round 6d: text next to tool calls is not shown to the user (internal comms only) - no answer. 2026-12-02 12:46:19
+        # the welcome came with a mark_message_read call: the user saw nothing, and this counted it as answered.
+        return bool(_visible_text(message.get("content"))) and not message.get("tool_calls")
     if role == "tool":
         from src.agents.tool_activity import delivered_to_user
         return delivered_to_user([message])
@@ -95,7 +123,7 @@ def pending_for(agent: Any) -> Optional[Dict[str, Any]]:
 
 def _marks_read(message: Dict[str, Any], waiting: Dict[str, Any]) -> bool:
     """Round 6c: the mark_message_read result for the user's message (it stands where the message stood)."""
-    message_id = waiting.get("message_id")
+    message_id = _message_id(waiting)
     return bool(message_id) and message.get("role") == "tool" and message.get("name") == "mark_message_read" \
         and f"'{message_id}'" in str(message.get("content") or "")
 
@@ -153,7 +181,7 @@ def silent_turn_user_notice(history: Any, message: Dict[str, Any]) -> str:
 
 
 def _key(message: Dict[str, Any]) -> str:
-    return str(message.get("message_id") or _quote(message.get("content"), 200))
+    return _message_id(message) or _quote(message.get("content"), 200)
 
 
 async def after_silent_turn(manager: Any, agent: Any) -> Optional[str]:

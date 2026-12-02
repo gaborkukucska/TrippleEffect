@@ -693,7 +693,12 @@ class NextStepScheduler:
             # Round 6a: also after a tool call that FAILED - its result is for the Admin AI to read and act on. 2026-12-02
             # 09:51:06 the user asked "Can you please start it for me and give me the URL?"; admin_ai's start command
             # failed ("cd: can't cd to /shared_workspace") and its turn ended there: no answer, the user gave up.
-            elif agent.agent_type == AGENT_TYPE_ADMIN and agent.state in (ADMIN_STATE_CONVERSATION, ADMIN_STATE_STANDBY):
+            # Round 6d: + startup - the Admin AI answers the user's FIRST message in 'startup'. 2026-12-02 12:46:19 (Round 6c
+            # kept the Guardian from resetting it to admin_standby) its welcome came with a tool call and the turn ended
+            # there ("no specific reactivation needed"): the user saw no word, and a first request with a tool call would
+            # have ended the same way.
+            elif agent.agent_type == AGENT_TYPE_ADMIN and agent.state in (ADMIN_STATE_STARTUP, ADMIN_STATE_CONVERSATION,
+                                                                          ADMIN_STATE_STANDBY):
                 from src.agents.tool_activity import only_user_reply
                 tool_results = getattr(context, 'all_tool_results', None)
                 if (context.executed_tool_successfully_this_cycle or bool(tool_results)) \

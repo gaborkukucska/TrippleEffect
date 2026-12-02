@@ -30,10 +30,12 @@ def run(coro):
 
 
 def _read(message):
+    # Round 6d: a typed message's id is 'user_message_id' (Round 6c's runs gave it a 'message_id' that could be marked read)
+    message_id = message.get("message_id") or message["user_message_id"]
     return {"role": "tool", "name": "mark_message_read", "content": (
-        f"Message '{message['message_id']}' marked as read. If it asks for an answer or an action (e.g. to tell the user "
+        f"Message '{message_id}' marked as read. If it asks for an answer or an action (e.g. to tell the user "
         f"something), do that NOW, in your next step: the message leaves your history after it.\n[action]: mark_read\n"
-        f"[message_id]: {message['message_id']}")}
+        f"[message_id]: {message_id}")}
 
 
 def _admin(history, waiting=None):

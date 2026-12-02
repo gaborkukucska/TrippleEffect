@@ -629,11 +629,13 @@ def last_file_target(history) -> Optional[str]:
 
 
 def unread_message_ids(agent, history=None) -> List[str]:
-    """Round 2n: ids of the messages in the agent's history that it has not marked read, in order."""
+    """Round 2n: ids of the messages in the agent's history that it has not marked read, in order.
+    Round 6d: a message the user typed is no such message (message_delivery.unread_messages)."""
+    from src.agents.user_answer import is_user_message
     read_ids = getattr(agent, "read_message_ids", None) or {}
     found: List[str] = []
     for msg in (history if history is not None else getattr(agent, "message_history", None)) or []:
-        msg_id = msg.get("message_id") if isinstance(msg, dict) else None
+        msg_id = msg.get("message_id") if isinstance(msg, dict) and not is_user_message(msg) else None
         if msg_id and msg_id not in read_ids and msg_id not in found:
             found.append(msg_id)
     return found

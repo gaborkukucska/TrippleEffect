@@ -53,7 +53,7 @@
     *   Enhanced with comprehensive agent health monitoring and recovery capabilities.
 *   **Session Persistence:** Save and load agent states, histories, team structures, and **project task data** (filesystem, including `tasklib` data with assignee tags). The Admin AI can open a saved session itself (Round 6b, `system_help` action `open_session`).
 *   **Checked addresses (Round 6c):** an address of this computer the Admin AI gives the user is checked first; when nothing answers there the Admin AI is told instead of the user being sent to a dead page.
-*   **No silent turns (Round 6b):** the Admin AI may use as many tools as it needs, but a turn that leaves the user's message unanswered gets one more turn to answer, and then a notice in the main chat.
+*   **No silent turns (Round 6b):** the Admin AI may use as many tools as it needs, but a turn that leaves the user's message unanswered gets one more turn to answer, and then a notice in the main chat. Since Round 6d only what reached the main chat counts as the answer, the user's message is never treated as a message to acknowledge, and the `startup` state (the user's first message) is covered too.
 *   **Database Backend (SQLite):**
     *   Logs user, agent, tool, and system interactions.
     *   Stores long-term knowledge summaries and agent thoughts via `KnowledgeBaseTool`.

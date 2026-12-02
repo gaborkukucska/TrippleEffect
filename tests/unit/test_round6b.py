@@ -36,7 +36,8 @@ def run(coro):
 def test_a_typed_message_is_marked():
     message = user_message(ASK)
     assert message["role"] == "user" and message["content"] == ASK and message[USER_MESSAGE_KEY] is True
-    assert message["message_id"].startswith("user_")
+    # Round 6d: its id is no 'message_id' - the user's message is no message between agents (test_round6d)
+    assert message["user_message_id"].startswith("user_") and "message_id" not in message
 
 
 def test_only_tool_calls_after_it_leave_it_pending():

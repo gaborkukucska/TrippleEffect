@@ -86,12 +86,17 @@ def _read_ids(agent: Any) -> Any:
 
 
 def unread_messages(agent: Any, history: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The messages (dicts with a message_id) in history that the agent has not marked read, oldest first."""
+    """
+    The messages (dicts with a message_id) in history that the agent has not marked read, oldest first.
+    Round 6d: a message the USER typed is none of them - it is answered with a text reply, not acknowledged (a history saved
+    by Rounds 6b / 6c gave it a 'message_id': 2026-12-02 the Admin AI marked the user's messages read instead of answering).
+    """
+    from src.agents.user_answer import is_user_message
     read = _read_ids(agent)
     found: List[Dict[str, Any]] = []
     seen = set()
     for message in history or []:
-        if not isinstance(message, dict):
+        if not isinstance(message, dict) or is_user_message(message):
             continue
         message_id = message.get("message_id")
         if message_id and message_id not in read and message_id not in seen:

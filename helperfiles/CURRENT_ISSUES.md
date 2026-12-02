@@ -1,13 +1,20 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-12-02 (v2.53, after Round 6c; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-12-02 (v2.53, after Round 6d; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +63. The user's messages were acknowledged instead of answered; no welcome after a restart
+- **Severity:** High (P1) - a regression of Round 6b
+- **Description:** Round 6b gave each typed message a `message_id`, so `message_delivery.new_messages_block` listed it under "[NEW MESSAGE(S) FOR YOU]" with "answer with send_message ... then acknowledge it with mark_message_read". 2026-12-02 11:49:02 and 12:46:19 admin_ai answered the startup instruction with mark_message_read; 11:55:43 it marked the user's "There is nothing at http://0.0.0.0:9090/" read (it left the history - the cause behind #62's second part). 12:46:19 (Round 6c) its welcome came in the same reply as that call: text next to a tool call reaches only the internal comms panel, the turn ended in `startup` without another turn, and the user saw nothing for 12 minutes. Round 6c had removed the Guardian's reset to admin_standby (caused by the rate limits) that had hidden the `startup` gap in the run before.
+- **Status (Round 6d):** a typed message's id is `user_message_id` (also old `message_id` entries are skipped by the unread lists); only a text reply without tool calls or a delivered send_message counts as the answer; the startup instruction is not a typed message; `startup` gets the conversation's tool reactivation, silent-turn and watchdog checks.
+- **Next step:** after a restart, check that the welcome is in the main chat and that no `mark_message_read` for a `user_...` id appears in the log; ask the Admin AI something that needs a tool as the first message.
+- **Files:** `src/agents/user_answer.py`, `src/agents/message_delivery.py`, `src/agents/tool_activity.py`, `src/agents/manager.py`, `src/agents/cycle_components/next_step_scheduler.py`, `src/agents/cycle_handler.py`, `tests/unit/test_round6d.py`, `tests/unit/test_round6b.py`, `tests/unit/test_round6c.py`
 
 ### +62. The Admin AI told the user a stopped server was running; a message marked read was "answered"
 - **Severity:** High (P1)

@@ -110,6 +110,10 @@ def prefer_started_tasks(tasks, current_task_id, started_progress):
     return sorted(tasks, key=rank)
 
 
+# Round 6d: the client id of the framework's own startup instruction to the Admin AI (not typed by the user)
+STARTUP_CLIENT_ID = "system_init"
+
+
 class AgentManager:
     def __init__(self, websocket_manager: Optional[Any] = None): # websocket_manager is no longer used here
         self.bootstrap_agents: List[str] = []
@@ -242,7 +246,7 @@ class AgentManager:
         admin_agent = self.agents.get("admin_ai")
         if admin_agent:
             logger.info("Backend: Proactively starting Admin AI greeting sequence.")
-            asyncio.create_task(self.handle_user_message("[System: Backend initialized, begin proactive startup sequence. Introduce yourself briefly.]", client_id="system_init"))
+            asyncio.create_task(self.handle_user_message("[System: Backend initialized, begin proactive startup sequence. Introduce yourself briefly.]", client_id=STARTUP_CLIENT_ID))
 
     async def create_agent_instance( self, agent_id_requested: Optional[str], provider: Optional[str], model: Optional[str], system_prompt: str, persona: str, team_id: Optional[str] = None, temperature: Optional[float] = None, **kwargs ) -> Tuple[bool, str, Optional[str]]:
         success, message, created_agent_id = await agent_lifecycle.create_agent_instance(self, agent_id_requested, provider, model, system_prompt, persona, team_id, temperature, **kwargs)
@@ -349,8 +353,12 @@ class AgentManager:
         # Default message handling for Admin AI
         # Round 6b: marked as typed by the user - the framework sees whether it was answered (src/agents/user_answer.py)
         from src.agents.user_answer import user_message, WAITING_ATTR
-        typed = user_message(message)
-        setattr(admin_agent, WAITING_ATTR, typed)  # Round 6c: kept also when mark_message_read takes it out of the history
+        if client_id == STARTUP_CLIENT_ID:
+            # Round 6d: the framework's startup instruction is no message the user typed: not marked, nothing waits for it
+            typed = {"role": "user", "content": message}
+        else:
+            typed = user_message(message)
+            setattr(admin_agent, WAITING_ATTR, typed)  # Round 6c: kept also when mark_message_read takes it out of the history
         if admin_agent.status == AGENT_STATUS_IDLE:
             admin_agent.message_history.append(typed)
             await self.schedule_cycle(admin_agent, 0)

@@ -249,8 +249,8 @@ def admin_user_waiting_note(agent) -> Optional[str]:
     """
     try:
         if str(getattr(agent, 'agent_type', '') or '') != AGENT_TYPE_ADMIN or \
-                getattr(agent, 'state', None) not in (ADMIN_STATE_CONVERSATION, ADMIN_STATE_STANDBY):
-            return None
+                getattr(agent, 'state', None) not in (ADMIN_STATE_STARTUP, ADMIN_STATE_CONVERSATION, ADMIN_STATE_STANDBY):
+            return None  # Round 6d: + startup (the user's first message is answered there)
         from src.agents.user_answer import pending_for, tool_calls_since, user_waiting_note
         history = getattr(agent, 'message_history', None)
         message = pending_for(agent)  # Round 6c: also after mark_message_read took it out of the history
