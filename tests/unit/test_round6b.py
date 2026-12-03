@@ -67,6 +67,14 @@ def _admin(history):
                            message_history=history, set_status=lambda s, **k: None)
 
 
+def test_two_messages_in_the_same_millisecond_have_their_own_ids():
+    from unittest import mock
+    with mock.patch.object(user_answer.time, "time", return_value=1796293035.399):   # 2026-12-03 18:17:15,399
+        first, second = user_message("one"), user_message("two")
+    assert first["user_message_id"] != second["user_message_id"]
+    assert first["user_message_id"].startswith("user_1796293035399_")
+
+
 def test_a_silent_turn_gets_one_more_turn_then_the_user_is_told_once():
     ask = user_message(ASK)
     agent = _admin([ask, CALL, LISTED, CALL, FAILED])

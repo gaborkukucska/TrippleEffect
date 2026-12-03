@@ -36,6 +36,7 @@ and the user saw no greeting at all. Now:
 
 Never raises into the caller.
 """
+import itertools
 import logging
 import re
 import time
@@ -53,10 +54,15 @@ ERROR_CHARS = 240
 _THINK_RE = re.compile(r"<think>.*?(?:</think>|$)", re.IGNORECASE | re.DOTALL)
 
 
+_USER_MESSAGE_SEQUENCE = itertools.count(1)
+
+
 def user_message(text: str) -> Dict[str, Any]:
-    """The history entry of a message the user typed."""
+    """The history entry of a message the user typed.
+    Round 6f fix: the id is unique - two messages in the same millisecond had the same 'user_<ms>' id, and the second was
+    taken for the first (already answered or told about: no silent-turn check for it)."""
     return {"role": "user", "content": text, USER_MESSAGE_KEY: True,
-            USER_MESSAGE_ID_KEY: f"user_{int(time.time() * 1000)}"}
+            USER_MESSAGE_ID_KEY: f"user_{int(time.time() * 1000)}_{next(_USER_MESSAGE_SEQUENCE)}"}
 
 
 def is_user_message(message: Any) -> bool:
