@@ -1,13 +1,19 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-12-02 (v2.53, after Round 6f; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-12-03 (v2.53, after Round 6g; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +66. A wrong test kept a worker busy for 45 minutes; the "the TEST may be wrong" note never came
+- **Severity:** Medium (P2)
+- **Description:** 2026-12-03 18:56-21:27 (WiFi_Snake_Game, Python 3.14). `tests/test_game.py::TestGameServer::test_check_collisions_wall` sets `player.position = (100, 100)`, adds the player and asserts a wall collision under the comment "At x=0" (the position was never set back; with `player.position = (0, 10)` all 18 tests pass). W2 ("Fix the failing tests") changed `server/server.py` `check_collisions()` instead and re-sent the same edit 14 times (20:45-21:27). Round 3g's `stuck_note` stayed silent: the duplicate edits changed no file, the set of failing tests shrank as W2 fixed others, and runs of unchanged files got the cached diagnosis. The stuck-task ladder worked (W2 forced to report 3 times, PM1 told at 20:46) but had not reached the Admin AI.
+- **Status (Round 6g):** `long_failing_note` follows each failing test on its own (4 runs, 20 minutes, files changed), outside the cache; replayed on this run it speaks at 20:46:22.
+- **Files:** `src/utils/test_diagnosis.py`, `tests/unit/test_round6g.py`
 
 ### +65. The stuck-task notice was plain text and nothing paused; three workers stuck on a Flask 404 nobody explained
 - **Severity:** High (P1)

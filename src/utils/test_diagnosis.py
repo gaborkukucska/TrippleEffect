@@ -700,21 +700,94 @@ def stuck_note(root: Path, output: str) -> Optional[str]:
                     "the project does not need (e.g. a babel transform without babel installed).")
         head = (f"[Framework check - the same {len(failing)} test(s) have failed in each of the last {streak} runs, "
                 f"although {shown} changed in between:]\n")
-        causes = ("a test that expects a fixed result from RANDOM values (e.g. food placed at random: set the position in "
-                  "the test first), a mock of the wrong method (the code reads the reply with `recv()`, the test sets "
-                  "`send.return_value`), an inverted check (`if (!x) throw new Error('Expected x to be false')` throws "
-                  "exactly when x IS false), a move the code rightly refuses (a snake heading right cannot turn straight "
-                  "back LEFT into its own body), or an expectation that contradicts the task or another test")
-        if not tests_changed:
-            return head + ("Only the code changed - the test file(s) did not. So the TEST may be what is wrong. Before the "
-                           "next change, compare each failing assertion with your task description. Typical wrong tests: "
-                           f"{causes}. Do not bend the code to an impossible assertion: fix the test (or report it to your "
-                           "PM with send_message if the test belongs to another task).")
-        return head + ("These changes do not reach the cause. Before the next change, read the FIRST failing assertion and "
-                       "the code it calls line by line. If the assertion cannot be true, fix the assertion - typical: "
-                       f"{causes}.")
+        return head + _stuck_advice(bool(tests_changed))
     except Exception as err:
         logger.debug(f"stuck_note failed: {err}")
+        return None
+
+
+_WRONG_TEST_CAUSES = (
+    "a test that expects a fixed result from RANDOM values (e.g. food placed at random: set the position in the test "
+    "first), a mock of the wrong method (the code reads the reply with `recv()`, the test sets `send.return_value`), an "
+    "inverted check (`if (!x) throw new Error('Expected x to be false')` throws exactly when x IS false), a move the code "
+    "rightly refuses (a snake heading right cannot turn straight back LEFT into its own body), or an expectation that "
+    "contradicts the task or another test")
+
+
+def _stuck_advice(tests_changed: bool) -> str:
+    """What stuck_note / long_failing_note say after their heading (only the code changed, or the tests changed too)."""
+    if not tests_changed:
+        return ("Only the code changed - the test file(s) did not. So the TEST may be what is wrong. Before the next "
+                "change, compare each failing assertion with your task description. Typical wrong tests: "
+                f"{_WRONG_TEST_CAUSES}. Do not bend the code to an impossible assertion: fix the test (or report it to "
+                "your PM with send_message if the test belongs to another task).")
+    return ("These changes do not reach the cause. Before the next change, read the FIRST failing assertion and the code it "
+            "calls line by line. If the assertion cannot be true, fix the assertion - typical: "
+            f"{_WRONG_TEST_CAUSES}.")
+
+
+# --- Round 6g: ONE test that keeps failing, whatever else changes -----------------------------------------------------------
+# 2026-12-03 20:00-21:27 (WiFi_Snake_Game, Python 3.14) tests/test_game.py::TestGameServer::test_check_collisions_wall failed
+# in every run: the test sets `player.position = (100, 100)`, adds the player and asserts a wall collision under the comment
+# "At x=0" - the position was never set back. W2 ("Fix the failing tests") changed server/server.py check_collisions() for
+# 45 minutes and re-sent the same edit 14 times; stuck_note never spoke: the duplicate edits changed no file (a run without
+# a change in between does not count), the set of failing tests shrank as W2 fixed OTHER tests (the streak needs the same
+# set), and a run of unchanged files got the cached diagnosis. Now each failing test is followed on its own, outside the
+# cache: in LONG_FAIL_RUNS runs or more in a row, over LONG_FAIL_SECONDS or more, with files changed in between, it is named.
+LONG_FAIL_RUNS = STUCK_RUNS
+LONG_FAIL_SECONDS = 20 * 60
+_LONG_FAILS: Dict[Tuple[str, str], Dict[str, Any]] = {}
+_LONG_FAILS_LIMIT = 500
+
+
+def long_failing_note(root: Path, output: str, now: Optional[float] = None) -> Optional[str]:
+    """
+    Round 6g: the note for the test(s) that have failed in every one of the last LONG_FAIL_RUNS (or more) runs over
+    LONG_FAIL_SECONDS (or more), with code or test files changed in between - whatever other tests did meanwhile, and
+    also when the runs between had no change of their own (repeated every 3 more runs per test), else None. Never raises.
+    """
+    try:
+        from src.tools.project_links_check import is_test_file
+        failing = set(pytest_failed_tests(output)) | set(name for _f, name in jest_failed_tests(output))
+        if not failing:
+            failing = set(other_failed_tests(output))
+        root_key = str(root.resolve())
+        for key in [k for k in _LONG_FAILS if k[0] == root_key and k[1] not in failing]:
+            del _LONG_FAILS[key]  # passed (or was not run): a new count next time it fails
+        if not failing:
+            return None
+        moment = time.time() if now is None else now
+        snapshot = _code_snapshot(root)
+        due: List[Tuple[str, Dict[str, Any]]] = []
+        for name in sorted(failing):
+            record = _LONG_FAILS.get((root_key, name))
+            if record is None:
+                if len(_LONG_FAILS) >= _LONG_FAILS_LIMIT:
+                    _LONG_FAILS.pop(next(iter(_LONG_FAILS)))
+                _LONG_FAILS[(root_key, name)] = {"since": moment, "runs": 1, "snapshot": snapshot, "changed": set(),
+                                                 "told_at": 0}
+                continue
+            record["runs"] += 1
+            record["changed"] |= {rel for rel in set(snapshot) | set(record["snapshot"])
+                                  if snapshot.get(rel) != record["snapshot"].get(rel)}
+            record["snapshot"] = snapshot
+            if (record["runs"] >= LONG_FAIL_RUNS and record["changed"] and moment - record["since"] >= LONG_FAIL_SECONDS
+                    and (not record["told_at"] or record["runs"] - record["told_at"] >= 3)):
+                due.append((name, record))
+        if not due:
+            return None
+        for _name, record in due:
+            record["told_at"] = record["runs"]
+        changed = sorted(set().union(*(record["changed"] for _n, record in due)))
+        runs = min(record["runs"] for _n, record in due)
+        minutes = int((moment - max(record["since"] for _n, record in due)) // 60)
+        names = ", ".join(name for name, _r in due[:5]) + (" ..." if len(due) > 5 else "")
+        shown = ", ".join(changed[:6]) + (" ..." if len(changed) > 6 else "")
+        head = (f"[Framework check - {names} failed in EVERY one of the last {runs} test runs, for {minutes} minutes, "
+                f"although {shown} changed in between:]\n")
+        return head + _stuck_advice(any(is_test_file(rel) for rel in changed))
+    except Exception as err:
+        logger.debug(f"long_failing_note failed: {err}")
         return None
 
 
@@ -1649,8 +1722,9 @@ async def diagnose_failed_test_run(workspace: Any, command: str, output: str, ru
         from src.agents.tool_activity import workspace_fingerprint
         failing = tuple(name for _f, name in jest_failed_tests(output)) + tuple(pytest_failed_tests(output))
         key = (str(root.resolve()), workspace_fingerprint(root), failing)
+        long_note = long_failing_note(root, output)  # Round 6g: every run counts, also one the cache answers
         if failing and key in _CACHE:
-            return _CACHE[key]
+            return _with_long_note(_CACHE[key], long_note)
         parts: List[str] = []
         isolated = None
         if failing and _isolation_worth_running(root, output):
@@ -1693,10 +1767,17 @@ async def diagnose_failed_test_run(workspace: Any, command: str, output: str, ru
             if len(_CACHE) >= _CACHE_LIMIT:
                 _CACHE.pop(next(iter(_CACHE)))
             _CACHE[key] = text
-        return text
+        return _with_long_note(text, long_note)
     except Exception as err:
         logger.debug(f"diagnose_failed_test_run failed: {err}")
         return ""
+
+
+def _with_long_note(text: str, long_note: Optional[str]) -> str:
+    """Round 6g: the diagnosis plus the per-test note - not when the same-set note (stuck_note) already says it."""
+    if not long_note or "have failed in each of the last" in text:
+        return text
+    return f"{text}\n\n{long_note}"
 
 
 # Round 3g+: no second isolation check of the same failing tests while the test files are unchanged (2026-10-24 the check ran
@@ -1735,5 +1816,6 @@ def clear_cache() -> None:
     _CACHE.clear()
     _STREAKS.clear()
     _ISOLATION_DONE.clear()
+    _LONG_FAILS.clear()
 
 # END OF FILE src/utils/test_diagnosis.py
