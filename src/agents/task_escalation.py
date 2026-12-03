@@ -31,7 +31,7 @@ the Admin AI, keep going, stop the worker) or by typing in the chat (AgentManage
 """
 import logging
 import time
-from typing import Any, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +42,9 @@ FORCED_REPORTS_BEFORE_ESCALATION = ESCALATION_LADDER[0][0]
 _COUNTS_ATTR = "_forced_reports_by_task"
 _REFUSALS_ATTR = "_refusal_texts_by_task"
 _LADDER_ATTR = "_escalation_ladder_by_task"
+# Round 6h: the stuck tasks the Admin AI was told about (task id -> facts), so it can hand one to the user as a decision card
+ASK_USER_ACTION = "ask_user_about_stuck_task"
+_AT_ADMIN: Dict[str, Dict[str, Any]] = {}
 
 
 def _now() -> float:
@@ -210,7 +213,10 @@ def admin_escalation_message(agent: Any, task_id: str, count: int, pm_id: Option
     return (f"[Framework Escalation] {agent.agent_id} is STUCK on {_task_text(agent, task_id, description)}: {count} times "
             f"({STUCK_MEANING}). {pm_text} the task is still stuck.{error_text}\n"
             f"Decide what happens to this task: tell {pm_id or 'the PM'} what to change (the task's description or files, "
-            "who works on it, or to cancel it), or ask the user. If it stays stuck, the user is told.")
+            "who works on it, or to cancel it). If the USER has to decide, call system_help with action "
+            f"'{ASK_USER_ACTION}' and task_id '{task_id}' (and a short 'reason'): the user gets a decision card and ALL "
+            "agents pause until they answer. Do NOT ask the user in a text reply - that shows no card and pauses nothing. "
+            "If the task stays stuck, the user is asked anyway.")
 
 
 def user_notice(agent: Any, task_id: str, count: int, pm_id: Optional[str], last_error: str = "",
@@ -251,6 +257,8 @@ async def escalate(manager: Any, agent: Any, task_id: str, count: int, rung: str
             if handler is None or BOOTSTRAP_AGENT_ID not in (getattr(manager, "agents", None) or {}):
                 logger.info(f"task_escalation: '{agent.agent_id}' stuck {count}x on {task_id}; no Admin AI to tell.")
                 return None
+            _AT_ADMIN[str(task_id)] = {"agent_id": agent.agent_id, "count": count, "pm_id": pm_id, "error": error,
+                                       "description": description}  # Round 6h: ask_user_about_stuck_task finds it
             await handler.route_and_activate_agent_message(
                 sender_id=CONSTITUTIONAL_GUARDIAN_AGENT_ID, target_identifier=BOOTSTRAP_AGENT_ID,
                 message_content=admin_escalation_message(agent, task_id, count, pm_id, error, description))
@@ -260,6 +268,7 @@ async def escalate(manager: Any, agent: Any, task_id: str, count: int, rung: str
             pause = getattr(manager, "cg_escalation", None)
             pauses = pause is not None and hasattr(pause, "start_stuck_review")
             text = user_notice(agent, task_id, count, pm_id, error, description, paused=pauses)
+            _AT_ADMIN.pop(str(task_id), None)  # Round 6h: it is the user's now
             if pauses:
                 # Round 6f: a decision card like a Guardian concern's, and the whole system waits for it
                 await pause.start_stuck_review(agent, task_id, text, pm_id=pm_id,
@@ -274,5 +283,53 @@ async def escalate(manager: Any, agent: Any, task_id: str, count: int, rung: str
     except Exception as err:
         logger.error(f"task_escalation: telling '{rung}' about '{getattr(agent, 'agent_id', '?')}' failed: {err}")
     return None
+
+
+async def ask_user(manager: Any, task_id: Any = None, reason: Any = None) -> Tuple[bool, str]:
+    """
+    Round 6h: the Admin AI hands a stuck task it was told about to the USER - the decision card of the ladder's user rung
+    (CGEscalation.start_stuck_review: the whole system pauses until the user answers), at once instead of 6 strikes later.
+    2026-12-03 ~21:45 W2's task reached the Admin AI ("... or ask the user"); it asked in its chat reply - plain text, no
+    card, nothing paused. `task_id`: the id from the escalation (a prefix of 8+ characters is enough; may be left out when
+    one task waits). The ladder of that task is then at the user's rung (no second card at strike 6).
+    Returns (True, the tool's answer) or (False, why not).
+    """
+    wanted = str(task_id or "").strip()
+    open_ids = list(_AT_ADMIN)
+    if wanted:
+        matches = [tid for tid in open_ids if tid == wanted or (len(wanted) >= 8 and tid.startswith(wanted))]
+    else:
+        matches = open_ids if len(open_ids) == 1 else []
+    if len(matches) != 1:
+        listed = ", ".join(f"'{tid}' ({_AT_ADMIN[tid]['agent_id']})" for tid in open_ids) or "none"
+        return False, (f"No stuck task {'with the id ' + repr(wanted) if wanted else 'was named'} to hand to the user. "
+                       f"Stuck tasks you were told about: {listed}. Give its task_id.")
+    found = matches[0]
+    facts = _AT_ADMIN[found]
+    worker = (getattr(manager, "agents", None) or {}).get(facts["agent_id"])
+    pause = getattr(manager, "cg_escalation", None)
+    if worker is None or pause is None or not hasattr(pause, "start_stuck_review"):
+        return False, f"The decision card cannot be shown now ({facts['agent_id']} is gone or the UI cannot pause)."
+    text = user_notice(worker, found, facts["count"], facts["pm_id"], facts["error"], facts["description"], paused=True)
+    why = " ".join(str(reason or "").split())[:300]
+    if why:
+        text = f"{text} The Admin AI asks you: {why}"
+    await pause.start_stuck_review(worker, found, text, pm_id=facts["pm_id"],
+                                   description=_task_text(worker, found, facts["description"]))
+    _AT_ADMIN.pop(found, None)
+    ladders = getattr(worker, _LADDER_ATTR, None)
+    if isinstance(ladders, dict):  # the user rung is reached: the next card only after USER_REMINDER_EVERY more strikes
+        state = ladders.setdefault(found, {"level": 0, "at": None, "count": 0})
+        counts = getattr(worker, _COUNTS_ATTR, None) or {}
+        state.update(level=len(ESCALATION_LADDER), at=_now(), count=counts.get(found, facts["count"]))
+    logger.warning(f"task_escalation: the Admin AI handed '{facts['agent_id']}'s stuck task {found} to the USER.")
+    return True, (f"The user now sees a decision card for {facts['agent_id']}'s stuck task, and ALL agents are paused until "
+                  "they answer (tell you what to do, keep going, or stop the worker). Their answer comes to you as a "
+                  "message. Do NOT ask them in a reply as well: end your turn now.")
+
+
+def clear_admin_escalations() -> None:
+    """For tests."""
+    _AT_ADMIN.clear()
 
 # END OF FILE src/agents/task_escalation.py

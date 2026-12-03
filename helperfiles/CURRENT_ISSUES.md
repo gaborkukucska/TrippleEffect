@@ -1,13 +1,20 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-12-03 (v2.53, after Round 6g; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-12-03 (v2.53, after Round 6h; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +67. The Admin AI asked about a stuck task in plain text; nothing paused
+- **Severity:** Medium (P2)
+- **Description:** 2026-12-03 ~21:45 (WiFi_Snake_Game, the run of #66 going on). W2's task reached the ladder's second rung; the Admin AI was told "Decide what happens to this task: tell PM1 what to change ..., or ask the user" and asked in its chat reply ("How would you like me to handle this stuck task? ... Please let me know your decision") - no card, no pause. Round 6f's card comes at the third rung only (6 strikes, 10 minutes after the Admin AI).
+- **Status (Round 6h):** `system_help` `ask_user_about_stuck_task` shows the card and pauses at once; the escalation message names the call and forbids the text question; the ladder counts it as the user's rung.
+- **Still open:** a model that asks in text anyway is not caught (the card still comes at the third rung).
+- **Files:** `src/agents/task_escalation.py`, `src/tools/system_help.py`, `tests/unit/test_round6h.py`, `tests/unit/test_round5x.py`, `tests/unit/test_round6b.py`
 
 ### +66. A wrong test kept a worker busy for 45 minutes; the "the TEST may be wrong" note never came
 - **Severity:** Medium (P2)

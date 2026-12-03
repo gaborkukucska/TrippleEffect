@@ -331,7 +331,8 @@ def test_system_help_lists_and_opens_sessions(tmp_path, monkeypatch):
                                           project="Laptop_Snake_Multiplayer"))
     assert opened["status"] == "success" and manager.loaded[2] == ["admin_ai"]
     bad = run(SystemHelpTool().execute(agent_id="admin_ai", manager=manager, action="open"))
-    assert bad["message"] == "Invalid action. Must be one of: get_time, search_logs, list_sessions, open_session."
+    assert bad["message"] == ("Invalid action. Must be one of: get_time, search_logs, list_sessions, open_session, "
+                              "ask_user_about_stuck_task.")  # Round 6h: + ask_user_about_stuck_task
     assert "open_session" in SystemHelpTool().get_detailed_usage(sub_action="open_session")
 
 

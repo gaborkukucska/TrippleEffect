@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 LOGS_DIRECTORY = BASE_DIR / "logs"
 
-SYSTEM_HELP_ACTIONS = ("get_time", "search_logs", "list_sessions", "open_session")
+SYSTEM_HELP_ACTIONS = ("get_time", "search_logs", "list_sessions", "open_session", "ask_user_about_stuck_task")
 
 
 class SystemHelpTool(BaseTool):
@@ -28,14 +28,17 @@ class SystemHelpTool(BaseTool):
     description: str = (
         "Provides system-level information. Actions: 'get_time', 'search_logs', 'list_sessions' (the saved project sessions), "
         "'open_session' (opens a saved session of a project - e.g. one finished before a restart: its workspace becomes your "
-        "'shared' scope, so you can read, run and test it there; its PM and team are back).")
+        "'shared' scope, so you can read, run and test it there; its PM and team are back), 'ask_user_about_stuck_task' "
+        "(a stuck task you were told about goes to the user as a decision card; all agents pause until they answer).")
     parameters: List[ToolParameter] = [
-        ToolParameter(name="action", type="string", description="The operation: 'get_time', 'search_logs', 'list_sessions' or 'open_session'.", required=True),
+        ToolParameter(name="action", type="string", description="The operation: 'get_time', 'search_logs', 'list_sessions', 'open_session' or 'ask_user_about_stuck_task'.", required=True),
         ToolParameter(name="log_query", type="string", description="Text to search for in logs.", required=False),
         ToolParameter(name="max_log_lines", type="integer", description="Max log lines to return (default 20).", required=False),
         ToolParameter(name="agent_id_filter", type="string", description="Filter logs by agent ID.", required=False),
         ToolParameter(name="project", type="string", description="open_session: the project's name (its folder).", required=False),
         ToolParameter(name="session", type="string", description="open_session: the session's name (default: its latest session with work files).", required=False),
+        ToolParameter(name="task_id", type="string", description="ask_user_about_stuck_task: the stuck task's id from the escalation message.", required=False),
+        ToolParameter(name="reason", type="string", description="ask_user_about_stuck_task: what you need the user to decide (one sentence).", required=False),
     ]
 
     async def execute(self, agent_id: str, manager: 'AgentManager', **kwargs: Any) -> Dict[str, Any]: # type: ignore[reportIncompatibleMethodOverride]
@@ -57,6 +60,11 @@ class SystemHelpTool(BaseTool):
             elif action == "open_session":  # Round 6b
                 from src.agents.session_open import open_session
                 return await open_session(manager, kwargs.get("project"), kwargs.get("session"), opener_id=agent_id)
+
+            elif action == "ask_user_about_stuck_task":  # Round 6h
+                from src.agents.task_escalation import ask_user
+                ok, text = await ask_user(manager, kwargs.get("task_id"), kwargs.get("reason"))
+                return {"status": "success" if ok else "error", "message": text}
 
             elif action == "search_logs":
                 log_query = kwargs.get("log_query")
@@ -149,6 +157,15 @@ class SystemHelpTool(BaseTool):
                 "\n**Action: list_sessions**\n"
                 "Lists the saved project sessions (latest first) with their number of work files; the open one is marked.\n\n"
                 "**Parameters:** None\n"
+            ),
+            "ask_user_about_stuck_task": (
+                "\n**Action: ask_user_about_stuck_task**\n"
+                "For a worker's task the framework told you is STUCK: the user gets a decision card (tell you what to do, "
+                "keep going, or stop the worker) and ALL agents pause until they answer. Use it instead of asking the user "
+                "in a text reply, which shows no card and pauses nothing. Their answer comes to you as a message.\n\n"
+                "**Parameters:**\n"
+                "* `task_id` (string): the stuck task's id from the escalation message (optional when only one is stuck).\n"
+                "* `reason` (string, optional): what the user has to decide, in one sentence.\n"
             ),
             "open_session": (
                 "\n**Action: open_session**\n"
