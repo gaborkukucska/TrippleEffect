@@ -530,8 +530,9 @@ def page_assets_problem(port: int, page: str, missing: List[Tuple[str, str, Opti
                         "browser cannot load stops the WHOLE module: none of its code runs (its buttons do nothing).")
     return (f"the server runs and sends the page {page} for GET /, but not the files the page loads: {listed}. A browser "
             f"resolves these addresses against the page's ADDRESS (http://localhost:{port}/), not against the page's "
-            f"folder in the project, so the page loads without them and the game does not run.{imports_note} Make the "
-            "server send each "
+            f"folder in the project, so the page loads without them and the game does not run.{imports_note}"
+            + (flask_folder_cause(root, entry) if any(status == 404 for _, _, status in missing) else "")  # Round 6f
+            + " Make the server send each "
             f"file at the address the browser asks for{example}, or keep the page's files in the folder the server sends "
             "and load them with addresses from there. Check it with `curl -s -o /dev/null -w '%{http_code}' "
             f"http://localhost:{port}{first}` after starting the server with command_executor (' &' at the end).")
@@ -647,6 +648,51 @@ def silent_server_cause(source: str) -> str:
         return ""
 
 
+# Round 6f: a folder Flask takes from the app module's folder - send_from_directory(dir, ...), static_folder=, template_folder=
+_FLASK_FOLDER_RE = re.compile(r"""\b(send_from_directory\s*\(|static_folder\s*=|template_folder\s*=)\s*(['"])([^'"\n]+)\2""")
+
+
+def flask_folder_cause(root: Any, entry: Optional[str]) -> str:
+    """
+    Round 6f: why a Flask server whose route exists answers 404 - a sentence starting with a space, or ''. Flask takes a
+    RELATIVE folder of `send_from_directory('public', ...)`, `static_folder=` / `template_folder=` from the folder of the
+    app's module (`Flask(__name__)`), not from the folder the program is started in. 2026-12-02 18:44-19:12 server/server.py
+    had `@app.route('/')` with `send_from_directory('public', 'index.html')`: Flask looked in server/public/, the page was in
+    public/ - GET / answered 404 for half an hour, three workers' tasks were refused 24 times for it ("answers 404 instead
+    of the page"), and all three were escalated as stuck, the last to the user.
+    """
+    try:
+        if not root or not entry or not str(entry).lower().endswith(".py"):
+            return ""
+        root_path = Path(root)
+        app_file = root_path / entry
+        source = _read(app_file)
+        if "Flask(" not in source:
+            return ""
+        app_dir = app_file.parent
+        for match in _FLASK_FOLDER_RE.finditer(source):
+            folder = match.group(3).strip()
+            if not folder or os.path.isabs(folder) or folder.startswith("~"):
+                continue
+            if (app_dir / folder).exists() or not (root_path / folder).is_dir():
+                continue  # it is where Flask looks, or the project has no such folder at all
+            line = source.count("\n", 0, match.start()) + 1
+            call = match.group(1).replace(" ", "").rstrip("(=")
+            shown = (f"`send_from_directory('{folder}', ...)`" if call == "send_from_directory"
+                     else f"`{call}='{folder}'`")
+            app_rel = app_dir.relative_to(root_path).as_posix() if app_dir != root_path else "."
+            target = os.path.relpath(root_path / folder, app_dir).replace(os.sep, "/")
+            parts = ", ".join(f"'{part}'" for part in target.split("/"))
+            return (f" {shown} in {entry} (line {line}) looks in {app_rel}/{folder}/: Flask takes a relative folder from the "
+                    f"folder of the app's module (`Flask(__name__)` in {app_rel}/), NOT from the folder the program is "
+                    f"started in - and {app_rel}/{folder}/ does not exist; the files are in {folder}/. Build the folder from "
+                    f"the file's own place: `FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), {parts})` "
+                    f"and use `FOLDER` instead of '{folder}'.")
+    except Exception as err:
+        logger.debug(f"flask_folder_cause failed: {err}")
+    return ""
+
+
 def _page_problem(probe: Optional[Tuple[int, str, str]], port: Optional[int], pages: List[str], output: str = "",
                   root: Any = None, entry: Optional[str] = None) -> Optional[str]:
     """The problem of a server's answer to GET / in a project with pages (None for a page, or when nothing answered).
@@ -695,9 +741,11 @@ def _page_problem(probe: Optional[Tuple[int, str, str]], port: Optional[int], pa
                 "be an HTTP server that sends the page for GET / and the .js / .css files it loads (Python: "
                 "http.server.ThreadingHTTPServer with a SimpleHTTPRequestHandler subclass; Node: http.createServer or "
                 "express). A raw socket server that writes JSON lines cannot be opened in a browser.")
+    cause = flask_folder_cause(root, entry) if status == 404 else ""   # Round 6f
     return (f"the server runs, but http://localhost:{port}/ answers {status} ({content_type or 'no content type'}: "
-            f"'{body}') instead of the page {', '.join(pages[:2])}: a player who opens the address sees no game. Make the "
-            "server send the page for GET / (and the .js / .css files the page loads, with their content types).")
+            f"'{body}') instead of the page {', '.join(pages[:2])}: a player who opens the address sees no game."
+            + (cause or " Make the server send the page for GET / (and the .js / .css files the page loads, with their "
+                        "content types)."))
 
 
 _PORT_IN_USE_RE = re.compile(r"EADDRINUSE[^\n]*?:(\d{2,5})\b|address already in use[^\n]*?:(\d{2,5})\b", re.IGNORECASE)

@@ -23,6 +23,11 @@ AI was told at 20:19:12 and the user at 20:21:21 - before the PM's fix could be 
 After a rung, the next one is reached only when the task is still stuck - another strike - at least
 ESCALATION_MIN_GAP_SECONDS after it; strikes in between are counted, and the ladder climbs at the first strike after the
 gap (also for the user's reminders).
+
+Round 6f: the user's rung PAUSES the whole system and shows a decision card (CGEscalation.start_stuck_review), like a
+Guardian concern that reached the user. 2026-12-02 19:08:49 and 19:12:11 W1's and W2's notices came as plain text in the
+main chat and every agent went on - W3 was refused for the same 404 six more times. The user answers on the card (tell
+the Admin AI, keep going, stop the worker) or by typing in the chat (AgentManager.resolve_stuck_task).
 """
 import logging
 import time
@@ -209,19 +214,24 @@ def admin_escalation_message(agent: Any, task_id: str, count: int, pm_id: Option
 
 
 def user_notice(agent: Any, task_id: str, count: int, pm_id: Optional[str], last_error: str = "",
-                description: str = "") -> str:
-    """Round 5x: the notice the user sees when the PM and the Admin AI did not unstick the task."""
+                description: str = "", paused: bool = False) -> str:
+    """Round 5x: the notice the user sees when the PM and the Admin AI did not unstick the task.
+    Round 6f: 'paused' - it comes as a decision card and the whole system waits for the user."""
     error_text = f" The last problem: {last_error}" if last_error else ""
-    return (f"[Needs your decision] {agent.agent_id} is STUCK on {_task_text(agent, task_id, description)}: {count} times "
-            f"({STUCK_MEANING}). {pm_id or 'Its PM'} and the Admin AI were told; it is still stuck.{error_text} The other "
-            "agents keep working. Tell the Admin AI what to do with this task (change it, drop it, or a hint).")
+    head = (f"[Needs your decision] {agent.agent_id} is STUCK on {_task_text(agent, task_id, description)}: {count} times "
+            f"({STUCK_MEANING}). {pm_id or 'Its PM'} and the Admin AI were told; it is still stuck.{error_text}")
+    if paused:
+        return (f"{head} All agents are PAUSED until you decide: tell the Admin AI what to do with this task (change it, "
+                f"drop it, or a hint), let the team keep going, or stop {agent.agent_id}.")
+    return f"{head} The other agents keep working. Tell the Admin AI what to do with this task (change it, drop it, or a hint)."
 
 
 async def escalate(manager: Any, agent: Any, task_id: str, count: int, rung: str, last_error: str = "",
                    description: str = "") -> Optional[str]:
     """
     Round 5x: tells the rung's party that the worker's task is stuck: "pm" - its PM, "admin" - the Admin AI, "user" - a
-    notice in the UI (nothing is paused). Returns whom it told ("PM1", "admin_ai", "user") or None. Never raises.
+    decision card in the UI that pauses the system (Round 6f; a plain notice when there is no CGEscalation). Returns whom
+    it told ("PM1", "admin_ai", "user") or None. Never raises.
     """
     try:
         from src.agents.constants import BOOTSTRAP_AGENT_ID, CONSTITUTIONAL_GUARDIAN_AGENT_ID
@@ -247,11 +257,18 @@ async def escalate(manager: Any, agent: Any, task_id: str, count: int, rung: str
             logger.warning(f"task_escalation: '{agent.agent_id}' stuck {count}x on {task_id} - told the Admin AI.")
             return BOOTSTRAP_AGENT_ID
         if rung == "user":
-            text = user_notice(agent, task_id, count, pm_id, error, description)
-            send = getattr(manager, "send_to_ui", None)
-            if send is not None:
-                # Round 6b: in the main chat (a 'system_event' was shown only in the internal comms panel)
-                await send({"type": "framework_notice", "agent_id": "system", "message": text, "content": text})
+            pause = getattr(manager, "cg_escalation", None)
+            pauses = pause is not None and hasattr(pause, "start_stuck_review")
+            text = user_notice(agent, task_id, count, pm_id, error, description, paused=pauses)
+            if pauses:
+                # Round 6f: a decision card like a Guardian concern's, and the whole system waits for it
+                await pause.start_stuck_review(agent, task_id, text, pm_id=pm_id,
+                                               description=_task_text(agent, task_id, description))
+            else:
+                send = getattr(manager, "send_to_ui", None)
+                if send is not None:
+                    # Round 6b: in the main chat (a 'system_event' was shown only in the internal comms panel)
+                    await send({"type": "framework_notice", "agent_id": "system", "message": text, "content": text})
             logger.warning(f"task_escalation: '{agent.agent_id}' stuck {count}x on {task_id} - told the USER: {text}")
             return "user"
     except Exception as err:

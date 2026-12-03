@@ -114,6 +114,16 @@ def prefer_started_tasks(tasks, current_task_id, started_progress):
 STARTUP_CLIENT_ID = "system_init"
 
 
+def stuck_answer_note(decisions: List[Any]) -> str:
+    """Round 6f: what the Admin AI is told when the user's next message answers stuck-task notice(s)."""
+    lines = ["[Framework]: the user's NEXT message answers the stuck-task notice(s) the user was shown (all agents were "
+             "paused until now):"]
+    lines += [f"- {getattr(d, 'notice', '')}" for d in decisions]
+    lines.append("Carry out the user's decision about the task(s): tell the PM what to change (the task's description or "
+                 "files, who works on it) or to cancel it, and tell the user in one short reply what you did.")
+    return "\n".join(lines)
+
+
 class AgentManager:
     def __init__(self, websocket_manager: Optional[Any] = None): # websocket_manager is no longer used here
         self.bootstrap_agents: List[str] = []
@@ -301,7 +311,8 @@ class AgentManager:
         logger.warning("handle_user_override is not fully implemented in AgentManager.")
         pass
 
-    async def handle_user_message(self, message: str, client_id: Optional[str] = None):
+    async def handle_user_message(self, message: str, client_id: Optional[str] = None,
+                                  stuck_decision_ids: Optional[List[str]] = None):
         if self.current_project is None or self.current_session_db_id is None:
             # Ensure default session context if none exists
             await self.set_project_session_context(DEFAULT_PROJECT_NAME, f"session_{int(time.time())}")
@@ -350,6 +361,15 @@ class AgentManager:
         if await self._apply_typed_approval_choice(message):
             return
 
+        # Round 6f: while stuck tasks wait for the user's decision (the system is paused), the message typed is that decision:
+        # the Admin AI is told which stuck task(s) it answers, and the system resumes once the message is in its history
+        stuck = []
+        escalation = getattr(self, 'cg_escalation', None)
+        if client_id != STARTUP_CLIENT_ID and escalation is not None and hasattr(escalation, 'pending_stuck'):
+            stuck = [d for d in escalation.pending_stuck() if stuck_decision_ids is None or d.decision_id in stuck_decision_ids]
+            if stuck:
+                admin_agent.message_history.append({"role": "system", "content": stuck_answer_note(stuck)})
+
         # Default message handling for Admin AI
         # Round 6b: marked as typed by the user - the framework sees whether it was answered (src/agents/user_answer.py)
         from src.agents.user_answer import user_message, WAITING_ATTR
@@ -359,6 +379,13 @@ class AgentManager:
         else:
             typed = user_message(message)
             setattr(admin_agent, WAITING_ATTR, typed)  # Round 6c: kept also when mark_message_read takes it out of the history
+        if stuck:
+            admin_agent.message_history.append(typed)
+            for decision in stuck:   # the last one resumes the system: the Admin AI's cycle starts with the message
+                await escalation.decide_stuck(decision.decision_id, "tell_admin")
+            if admin_agent.status == AGENT_STATUS_IDLE:
+                await self.schedule_cycle(admin_agent, 0)
+            return
         if admin_agent.status == AGENT_STATUS_IDLE:
             admin_agent.message_history.append(typed)
             await self.schedule_cycle(admin_agent, 0)
@@ -993,6 +1020,54 @@ class AgentManager:
             await escalation.finish_user_review(agent_id, "stop")  # Round 2o: the other agents resume
         
         return True, f"Agent '{agent_id}' stopped by user due to CG concern."
+
+    async def resolve_stuck_task(self, decision_id: str, action: str, user_feedback: Optional[str] = None) -> Tuple[bool, str]:
+        """
+        Round 6f: the user's answer on a stuck-task card (CGEscalation.start_stuck_review), while the system is paused:
+        'tell_admin' - the typed feedback goes to the Admin AI as the user's message, with the stuck task's facts;
+        'keep_going' - nothing changes, the agents go on (the ladder reminds the user again if it stays stuck);
+        'stop_worker' - the worker is stopped (like a Guardian concern's 'Stop agent') and its PM is told to give the task
+        to someone else, change it or cancel it. The system resumes (when nothing else waits for the user).
+        """
+        escalation = getattr(self, 'cg_escalation', None)
+        decision = escalation.get_stuck(decision_id) if escalation is not None and hasattr(escalation, 'get_stuck') else None
+        choice = str(action or "").strip().lower()
+        if decision is None or decision.status != "pending":
+            logger.warning(f"resolve_stuck_task: no pending stuck-task decision '{decision_id}' (action '{choice}').")
+            return False, f"There is no pending stuck-task decision '{decision_id}'."
+        from src.agents.cg_escalation import STUCK_ACTIONS
+        from src.agents.constants import CONSTITUTIONAL_GUARDIAN_AGENT_ID
+        if choice not in STUCK_ACTIONS:
+            return False, f"Unknown answer '{action}' (one of: {', '.join(STUCK_ACTIONS)})."
+        what = f"{decision.agent_id}'s stuck {decision.description or 'task ' + decision.task_id}"
+        if choice == "tell_admin":
+            text = str(user_feedback or "").strip() or (
+                f"Please decide what happens to {what}: change the task, give it to another worker, or drop it.")
+            await self.handle_user_message(text, stuck_decision_ids=[decision.decision_id])
+            return True, f"Your answer about {what} went to the Admin AI."
+        admin_agent = self.agents.get(BOOTSTRAP_AGENT_ID)
+        if choice == "stop_worker":
+            worker = self.agents.get(decision.agent_id)
+            if worker is not None:
+                worker.set_status(AGENT_STATUS_ERROR)
+                worker._stopped_by_user = True  # Round 2r: the watchdog's error recovery does not resume it
+            note = (f"[Framework]: the USER STOPPED {decision.agent_id} - it was stuck on {decision.description or decision.task_id}. "
+                    f"The task is still open: give it to another worker, change it or cancel it with project_management.")
+            await escalation.decide_stuck(decision.decision_id, choice)
+            if decision.pm_id and decision.pm_id in self.agents and getattr(self, 'interaction_handler', None) is not None:
+                await self.interaction_handler.route_and_activate_agent_message(
+                    sender_id=CONSTITUTIONAL_GUARDIAN_AGENT_ID, target_identifier=decision.pm_id, message_content=note)
+            if admin_agent is not None:
+                admin_agent.message_history.append({"role": "system", "content": note + " Its PM handles it - this is NOT "
+                                                    "a new request from the user."})
+            logger.info(f"resolve_stuck_task: the user stopped '{decision.agent_id}' (stuck on '{decision.task_id}').")
+            return True, f"{decision.agent_id} was stopped; {decision.pm_id or 'its PM'} was told."
+        await escalation.decide_stuck(decision.decision_id, choice)
+        if admin_agent is not None:
+            admin_agent.message_history.append({"role": "system", "content": (
+                f"[Framework]: the user chose to let the team KEEP GOING on {what}; nothing changes. This is NOT a new "
+                "request from the user.")})
+        return True, f"The team keeps going on {what}."
 
     async def resolve_cg_concern_retry(self, agent_id: str, user_feedback: str):
         agent = self.agents.get(agent_id)

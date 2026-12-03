@@ -375,6 +375,35 @@ export const handleWebSocketMessage = (data) => {
                 shouldDisplay = true;
                 break;
 
+            // --- Round 6f: a worker's task stayed STUCK after its PM and the Admin AI were told; all agents are paused ---
+            case 'stuck_task_decision': {
+                const stuckAgent = escapeHTML(data.agent_id || 'worker');
+                const stuckDecisionId = escapeHTML(data.decision_id || '');
+                const stuckOptions = [
+                    { text: "Tell the Admin AI", action: "tell_admin" },
+                    { text: "Keep going", action: "keep_going" },
+                    { text: `Stop ${stuckAgent}`, action: "stop_worker" }
+                ];
+                let stuckButtonsHTML = '';
+                stuckOptions.forEach(option => {
+                    stuckButtonsHTML += `<button class="message-button" data-stuck-decision-id="${stuckDecisionId}" data-stuck-action="${escapeHTML(option.action)}">${escapeHTML(option.text)}</button>`;
+                });
+                displayAgentId = 'system';
+                displayContent = `
+                    <div class="cg-concern-card stuck-task-card">
+                        <p><strong>Needs your decision: ${stuckAgent} is stuck on ${escapeHTML(data.description || ('task ' + (data.task_id || '')))}</strong></p>
+                        <p>${escapeHTML(data.content || data.message || '')}</p>
+                        ${data.system_paused ? '<p><em>All agents are paused until you decide (typing a message in the chat also answers it).</em></p>' : ''}
+                        <textarea class="cg-feedback-input" rows="2" placeholder="For 'Tell the Admin AI': what should happen to this task (change it, drop it, a hint)"></textarea>
+                        <div class="options-container">${stuckButtonsHTML}</div>
+                    </div>
+                `;
+                targetAreaId = 'conversation-area';
+                displayType = 'cg_concern_message';
+                shouldDisplay = true;
+                break;
+            }
+
             // --- Round 4h: the model server is down / answers again (Main Chat Area) ---
             case 'provider_outage':
                 displayContent = escapeHTML(data.content || 'The model server does not answer.');
@@ -769,7 +798,26 @@ export const handleMessageButtonClick = (event) => {
             let messageToSend;
             let messageObject;
 
-            if (originalText !== undefined) { // CG Concern Response Path
+            if (actualMessageButton.dataset.stuckDecisionId) { // Round 6f: a stuck-task card's answer
+                const stuckCard = actualMessageButton.closest('.stuck-task-card');
+                const stuckFeedbackBox = stuckCard ? stuckCard.querySelector('textarea.cg-feedback-input') : null;
+                const stuckFeedback = stuckFeedbackBox ? stuckFeedbackBox.value.trim() : '';
+                const stuckAction = actualMessageButton.dataset.stuckAction;
+                messageObject = {
+                    type: "stuck_task_response",
+                    decision_id: actualMessageButton.dataset.stuckDecisionId,
+                    action: stuckAction,
+                    user_feedback: (stuckAction === "tell_admin" && stuckFeedback) ? stuckFeedback : null
+                };
+                if (stuckCard) {
+                    stuckCard.querySelectorAll('button.message-button').forEach(button => { button.disabled = true; });
+                    if (stuckFeedbackBox) { stuckFeedbackBox.disabled = true; }
+                }
+                messageToSend = JSON.stringify(messageObject);
+                const chosen = (stuckAction === "tell_admin" && stuckFeedback) ? `${buttonText}: ${stuckFeedback}` : buttonText;
+                ui.displayMessage(escapeHTML(`You chose to: ${chosen}`), 'user', 'conversation-area', 'human_user');
+
+            } else if (originalText !== undefined) { // CG Concern Response Path
                 console.log("Handler: 'originalText' condition met. Processing as cg_concern button.");
                 const agentIdForConcern = actualMessageButton.dataset.agentId;
                 if (!agentIdForConcern || agentIdForConcern === 'unknown_agent') {

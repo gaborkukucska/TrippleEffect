@@ -197,6 +197,20 @@ async def websocket_endpoint(websocket: WebSocket):
                             "type": "error",
                             "content": "Incomplete constitutional guardian response received."
                         }))
+                elif message_type == "stuck_task_response":
+                    # Round 6f: the user's answer on a stuck-task card (tell_admin / keep_going / stop_worker)
+                    decision_id = message_data.get("decision_id")
+                    action = message_data.get("action")
+                    logger.info(f"Received stuck_task_response '{action}' for '{decision_id}' from {client_host}.")
+                    if agent_manager_instance and hasattr(agent_manager_instance, 'resolve_stuck_task') and decision_id and action:
+                        asyncio.create_task(agent_manager_instance.resolve_stuck_task(
+                            decision_id=str(decision_id), action=str(action), user_feedback=message_data.get("user_feedback")))
+                    else:
+                        logger.warning(f"Received incomplete stuck_task_response from {client_host}: {message_data}")
+                        await websocket.send_text(json.dumps({
+                            "type": "error",
+                            "content": "The answer to the stuck task could not be processed."
+                        }))
                 elif message_type == "request_full_agent_status":
                     logger.info(f"Received request_full_agent_status from {client_host}.")
                     if agent_manager_instance:

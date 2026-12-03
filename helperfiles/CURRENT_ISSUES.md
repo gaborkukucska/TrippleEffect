@@ -1,13 +1,20 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-12-02 (v2.53, after Round 6e; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-12-02 (v2.53, after Round 6f; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +65. The stuck-task notice was plain text and nothing paused; three workers stuck on a Flask 404 nobody explained
+- **Severity:** High (P1)
+- **Description:** 2026-12-02 18:17-19:12 (WiFi_Snake_Game, Flask + Socket.IO). W1, W2 and W3 each had a task that touched `server/server.py`; their "finished" was refused 24 times with "http://localhost:5000/ answers 404 instead of the page". The route existed: `send_from_directory('public', 'index.html')` in `server/server.py` - Flask looked in `server/public/`. At 19:08:49 and 19:12:11 the user got "[Needs your decision] W1/W2 is STUCK ..." as plain red text, and every agent went on (the user: it should look like the Guardian's cards and pause the system).
+- **Status (Round 6f):** the user's rung is a decision card (Tell the Admin AI / Keep going / Stop the worker) and pauses the system until answered (a typed chat message answers it too); the 404 names Flask's relative folder and how to build it from `__file__`.
+- **Next step:** in the next run, check that the card appears and the agent cycles stop ("not started now: the system is paused while the user decides what happens to ...") and that each answer resumes them.
+- **Files:** `src/agents/cg_escalation.py`, `src/agents/task_escalation.py`, `src/agents/manager.py`, `src/api/websocket_manager.py`, `static/js/handlers.js`, `src/utils/program_run_check.py`, `tests/unit/test_round6f.py`
 
 ### +64. The game page loaded but "Start Game" did nothing; the plan card counted as no answer
 - **Severity:** High (P1)

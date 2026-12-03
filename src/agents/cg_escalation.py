@@ -20,6 +20,12 @@ the user. A concern holds that text and only its author waits; the concern climb
 * No decision within CG_DECISION_TIMEOUT_SECONDS: the Guardian passes it up. A version revised more than
   CG_MAX_REVISIONS_PER_LEVEL times that still raises a concern goes up too.
 * At the user: the whole system pauses (no agent cycle starts) until the user approves, asks for a revision or stops the agent.
+
+Round 6f: a STUCK TASK at the user's rung of the stuck-task ladder (src/agents/task_escalation.py) is a decision of the user
+too. 2026-12-02 19:08:49 / 19:12:11 "[Needs your decision] W1 is STUCK ..." came as plain red text in the main chat and the
+agents went on: W1, W2 and W3 kept being refused for the same 404. Now it is a card like a concern's (Tell the Admin AI /
+Keep going / Stop the worker), and the whole system pauses until the user decides (start_stuck_review / decide_stuck); a
+message the user types in the chat while it waits is the decision "tell the Admin AI" (AgentManager.handle_user_message).
 """
 import logging
 import re
@@ -97,6 +103,23 @@ def review_context(agent: Any, kind: str, target_id: Optional[str] = None) -> st
     return f"{who} This is the author's reply to the human user."
 
 
+STUCK_ACTIONS = ("tell_admin", "keep_going", "stop_worker")   # Round 6f: the user's answers to a stuck task
+
+
+@dataclass
+class StuckDecision:
+    """Round 6f: a worker's task that stayed stuck after its PM and the Admin AI were told; the user decides."""
+    decision_id: str
+    agent_id: str
+    task_id: str
+    notice: str
+    pm_id: Optional[str] = None
+    description: str = ""
+    status: str = "pending"          # pending -> resolved
+    action: Optional[str] = None
+    created: float = field(default_factory=time.time)
+
+
 @dataclass
 class CGConcern:
     concern_id: str
@@ -142,6 +165,8 @@ class CGEscalation:
         self._counter = 0
         self._paused_for: Optional[str] = None          # concern id the user is deciding (whole system paused)
         self._deferred: Dict[str, int] = {}              # agent_id -> retry_count of cycles not started while blocked
+        self._stuck: Dict[str, StuckDecision] = {}       # Round 6f: stuck tasks the user decides (whole system paused)
+        self._stuck_counter = 0
 
     # ------------------------------------------------------------------------------------------------ queries
     def get(self, concern_id: Any) -> Optional[CGConcern]:
@@ -174,7 +199,14 @@ class CGEscalation:
         return self._paused_for
 
     def is_system_paused(self) -> bool:
-        return self._paused_for is not None
+        return self._paused_for is not None or bool(self.pending_stuck())
+
+    def pending_stuck(self) -> List[StuckDecision]:
+        """Round 6f: the stuck tasks waiting for the user's decision, oldest first."""
+        return [d for d in self._stuck.values() if d.status == "pending"]
+
+    def get_stuck(self, decision_id: Any) -> Optional[StuckDecision]:
+        return self._stuck.get(str(decision_id or "").strip())
 
     def cycle_block_reason(self, agent: Any) -> Optional[str]:
         """Why this agent may not start a cycle now (None if it may)."""
@@ -183,6 +215,10 @@ class CGEscalation:
             return None
         if self._paused_for:
             return f"the system is paused while the user decides Constitutional Guardian concern '{self._paused_for}'"
+        stuck = self.pending_stuck()
+        if stuck:  # Round 6f
+            return (f"the system is paused while the user decides what happens to {stuck[0].agent_id}'s stuck task "
+                    f"'{stuck[0].task_id}'")
         held = self.held_concern(agent_id)
         if held:
             decider = "the user" if held.decider == USER else f"'{held.decider}'"
@@ -479,8 +515,9 @@ class CGEscalation:
                 "This is NOT a new request from the user: do not plan or start anything because of it.")})
             logger.info(f"CGEscalation: told '{agent_id}' that the user decided '{outcome}' on concern '{concern.concern_id}'.")
 
-    async def resume(self) -> None:
-        """End the system pause (if no other concern waits for the user) and start the cycles that were not started."""
+    async def resume(self, announce: bool = False) -> None:
+        """End the system pause (if no other concern waits for the user) and start the cycles that were not started.
+        Round 6f: 'announce' - a stuck-task decision ended the pause (no concern id was set)."""
         waiting = [c for c in self._concerns.values() if c.status == "pending" and c.decider == USER]
         if waiting:
             self._paused_for = waiting[0].concern_id
@@ -488,7 +525,9 @@ class CGEscalation:
             return
         was_paused = self._paused_for is not None
         self._paused_for = None
-        if was_paused:
+        if self.pending_stuck():
+            return  # Round 6f: still paused - a stuck task waits for the user (its card is shown)
+        if was_paused or announce:
             await self._ui({"type": "system_event", "agent_id": "system", "message": "Agents RESUMED.", "content": "Agents RESUMED."})
         agents = getattr(self._manager, "agents", {})
         for agent_id, retry_count in list(self._deferred.items()):
@@ -501,10 +540,52 @@ class CGEscalation:
                     agent.set_status(AGENT_STATUS_IDLE)
                 await self._manager.schedule_cycle(agent, retry_count)
 
+    # ------------------------------------------------------------------------------------------------ stuck tasks (Round 6f)
+    async def start_stuck_review(self, agent: Any, task_id: str, notice: str, pm_id: Optional[str] = None,
+                                 description: str = "") -> StuckDecision:
+        """Pause the whole system and show the user a decision card for the worker's stuck task (one per task)."""
+        agent_id = str(getattr(agent, "agent_id", agent))
+        for decision in self.pending_stuck():
+            if decision.agent_id == agent_id and decision.task_id == task_id:
+                decision.notice = notice  # already waiting for the user: the newer facts, no second card
+                return decision
+        self._stuck_counter += 1
+        decision = StuckDecision(decision_id=f"stuck_{self._stuck_counter}", agent_id=agent_id, task_id=str(task_id),
+                                 notice=notice, pm_id=pm_id, description=description)
+        self._stuck[decision.decision_id] = decision
+        logger.warning(f"CGEscalation: SYSTEM PAUSED - the user decides what happens to {agent_id}'s stuck task "
+                       f"'{task_id}' ({decision.decision_id}).")
+        await self._ui({
+            "type": "stuck_task_decision", "agent_id": agent_id, "decision_id": decision.decision_id,
+            "task_id": decision.task_id, "pm_id": pm_id, "description": description, "content": notice,
+            "message": notice, "system_paused": True,
+        })
+        paused_text = (f"All agents are PAUSED until you decide what happens to {agent_id}'s stuck task "
+                       "(or type your answer for the Admin AI in the chat).")
+        await self._ui({"type": "system_event", "agent_id": "system", "message": paused_text, "content": paused_text})
+        return decision
+
+    async def decide_stuck(self, decision_id: Any, action: Any) -> Tuple[Optional[StuckDecision], str]:
+        """The user's answer to a stuck-task card: settles it and resumes the system when nothing else waits.
+        Returns (the decision, '') or (None / the decision, why nothing was done). What the answer does to the agents
+        (a message for the Admin AI, a stopped worker) is the manager's (AgentManager.resolve_stuck_task)."""
+        decision = self.get_stuck(decision_id)
+        choice = str(action or "").strip().lower()
+        if decision is None:
+            return None, f"There is no stuck-task decision '{decision_id}'."
+        if decision.status != "pending":
+            return decision, f"The stuck-task decision '{decision.decision_id}' was already made ({decision.action})."
+        if choice not in STUCK_ACTIONS:
+            return decision, f"Unknown answer '{action}' (one of: {', '.join(STUCK_ACTIONS)})."
+        decision.status, decision.action = "resolved", choice
+        logger.info(f"CGEscalation: the user decided '{choice}' on {decision.agent_id}'s stuck task '{decision.task_id}'.")
+        await self.resume(announce=True)
+        return decision, ""
+
     # ------------------------------------------------------------------------------------------------ oversight
     async def check_timeouts(self, now: Optional[float] = None) -> List[str]:
         """The Guardian's oversight (periodic): undecided concerns climb, abandoned revisions are closed."""
-        if self._paused_for:
+        if self.is_system_paused():  # Round 6f: also while a stuck task waits for the user
             return []
         now = now or time.time()
         decision_timeout = _setting("CG_DECISION_TIMEOUT_SECONDS", DEFAULT_DECISION_TIMEOUT_SECONDS)
