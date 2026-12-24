@@ -10,7 +10,6 @@ Round 2g: fixtures from the 2026-10-19 18:10-18:24 run with qwen3.5:9b (session 
 """
 import asyncio
 import logging
-import types
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest

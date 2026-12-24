@@ -3,8 +3,7 @@ import asyncio
 import json
 import logging
 import time
-from pathlib import Path
-from typing import TYPE_CHECKING, Tuple, Optional, Dict, List, Any, Iterable
+from typing import TYPE_CHECKING, Tuple, Optional, Iterable
 
 # Import settings for project base directory
 from src.config.settings import settings

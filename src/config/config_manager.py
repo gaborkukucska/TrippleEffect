@@ -119,11 +119,9 @@ class ConfigManager:
                     temp_config_data = loaded_data
 
                     # --- Validation and Defaulting (similar to sync) ---
-                    valid_structure = True
                     if "agents" not in temp_config_data or not isinstance(temp_config_data.get("agents"), list):
                         logger.warning(f"'agents' key missing or invalid in loaded data. Keeping previous state.")
                         temp_config_data["agents"] = self._config_data.get("agents", []) # Keep old if invalid
-                        # valid_structure = False # Decide if partial load is okay or keep old state entirely
                     else: # Validate agent entries
                          valid_agents = []
                          for i, agent_entry in enumerate(temp_config_data["agents"]):
@@ -314,7 +312,7 @@ class ConfigManager:
             original_agents = copy.deepcopy(agents_list)
 
             # Perform deletion
-            deleted_entry = agents_list.pop(index)
+            agents_list.pop(index)
             logger.info(f"Agent '{agent_id}' removed internally from 'agents' list.")
 
             # Attempt to save

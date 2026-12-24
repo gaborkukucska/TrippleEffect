@@ -8,7 +8,6 @@ import re
 import json
 import importlib
 import inspect
-from pathlib import Path
 import html # For unescaping title if extracted via regex
 
 from src.agents.constants import (
@@ -484,8 +483,6 @@ class AgentWorkflowManager:
 
                     # --- DECOMPOSE TRANSITION VALIDATION ---
                     if current_state == WORKER_STATE_DECOMPOSE and requested_state == WORKER_STATE_WORK:
-                        valid_transition = True
-                        worker_actually_decomposed = False  # Track if this worker created real sub-tasks
                         if hasattr(agent, 'manager') and hasattr(agent.manager, 'tool_executor') and 'project_management' in agent.manager.tool_executor.tools:
                             pm_tool = agent.manager.tool_executor.tools['project_management']
                             try:
@@ -523,7 +520,6 @@ class AgentWorkflowManager:
                                             
                                             if len(worker_subtasks) > 0:
                                                 # Worker genuinely decomposed: mark parent as decomposed and reassign to PM
-                                                worker_actually_decomposed = True
                                                 try:
                                                     main_task['task_progress'] = "decomposed"
                                                     
@@ -602,9 +598,6 @@ class AgentWorkflowManager:
                     # When a worker goes directly work → report, check if they produced code files
                     # but never went through worker_test. If so, inject a nudge (but don't block).
                     if current_state == WORKER_STATE_WORK and requested_state == WORKER_STATE_REPORT:
-                        CODE_EXTENSIONS = {'.js', '.py', '.html', '.css', '.ts', '.jsx', '.tsx', 
-                                          '.sh', '.go', '.rs', '.java', '.c', '.cpp', '.rb', '.php'}
-                        
                         # Check if the worker ever visited worker_test during this task
                         visited_test = False
                         if hasattr(agent, '_state_transition_history'):
@@ -921,11 +914,9 @@ class AgentWorkflowManager:
                 content = content.replace(think_match.group(0), '', 1).strip()
 
         # Check for markdown fence wrapping
-        was_fenced = False
         search_content = content
         fence_match = re.search(r"^```(?:xml|json)?\s*([\s\S]+?)\s*```$", content, re.DOTALL)
         if fence_match:
-            was_fenced = True
             search_content = fence_match.group(1).strip()
 
         for trigger_tag, workflow_instance in matching_triggers:
@@ -1493,10 +1484,6 @@ Call the 'request_state' tool with state='worker_wait'"""
             missing_key = str(fmt_err).strip("'")
             logger.error(f"WorkflowManager: Failed to format state prompt template '{state_prompt_key}'. Missing key: {missing_key}. Prompt before error: {state_prompt_template[:500]}... Context keys: {list(state_formatting_context.keys())}")
             try:
-                 fallback_context = {
-                     self._standard_instructions_map.get(agent.agent_type, "standard_framework_instructions"): formatted_standard_instructions, 
-                     "personality_instructions": state_formatting_context.get("personality_instructions","") 
-                 }
                  logger.warning(f"Attempting fallback formatting for '{state_prompt_key}' with minimal context (standard instructions + personality).")
                  final_prompt = (f"{state_formatting_context.get('personality_instructions', '')}\n\n"
                                  f"{state_formatting_context.get(self._standard_instructions_map.get(agent.agent_type, 'standard_framework_instructions'), '')}\n\n"

@@ -3,11 +3,10 @@ from fastapi import APIRouter, Request, HTTPException, status as http_status, De
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field
-from typing import List, Optional, Dict, Any, TYPE_CHECKING
+from typing import List, Optional, Any, TYPE_CHECKING
 from pathlib import Path
 import logging
 import os # For listing directories
-import time # For default session names
 
 # Import settings to access loaded configurations (defaults mostly) and PROJECTS_BASE_DIR
 from src.config.settings import settings
@@ -20,19 +19,13 @@ from src.api.auth import get_current_user
 from src.core.database_manager import User
 
 # --- Type Hinting & Direct Import for AgentManager ---
-from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from src.agents.manager import AgentManager
 # Add direct import to resolve runtime NameError during FastAPI dependency evaluation
 from src.agents.manager import AgentManager
 # --- NEW: Import relevant agent status and state constants ---
 from src.agents.constants import (
-    AGENT_STATUS_IDLE, AGENT_STATUS_PROCESSING, AGENT_STATUS_PLANNING,
-    AGENT_STATUS_AWAITING_TOOL, AGENT_STATUS_EXECUTING_TOOL, AGENT_STATUS_ERROR,
-    ADMIN_STATE_STARTUP, ADMIN_STATE_CONVERSATION, ADMIN_STATE_PLANNING, ADMIN_STATE_WORK_DELEGATED, ADMIN_STATE_WORK,
-    PM_STATE_STARTUP, PM_STATE_WORK, PM_STATE_MANAGE, PM_STATE_STANDBY,
-    WORKER_STATE_STARTUP, WORKER_STATE_WORK, WORKER_STATE_WAIT,
-    DEFAULT_STATE,
+    AGENT_STATUS_IDLE, PM_STATE_STARTUP, PM_STATE_MANAGE, PM_STATE_STANDBY,
     BOOTSTRAP_AGENT_ID, AGENT_TYPE_PM, AGENT_TYPE_WORKER
 )
 # --- END NEW ---

@@ -1,6 +1,5 @@
 """Round 1p tests: Admin planning produced only an announcement and then idled forever (run of 2026-10-16 07:04-07:08)."""
 import asyncio
-import types
 
 import pytest
 
@@ -146,7 +145,7 @@ def test_a_clarifying_question_is_not_retried():
 
 def test_a_submitted_plan_is_never_retried():
     agent = FakeAgent()
-    manager = run(agent, plan_submitted_this_cycle=True)
+    run(agent, plan_submitted_this_cycle=True)
     assert getattr(agent, "_planning_retry_count", 0) == 0
     assert not any(m.get("content") == PLANNING_RETRY_MESSAGE for m in agent.message_history)
 
@@ -161,7 +160,7 @@ def test_tool_use_in_planning_keeps_its_existing_path():
 
 def test_other_states_and_agents_are_untouched():
     for agent in (FakeAgent(state=ADMIN_STATE_CONVERSATION), FakeAgent(agent_type=AGENT_TYPE_PM, state="pm_standby")):
-        manager = run(agent)
+        run(agent)
         assert getattr(agent, "_planning_retry_count", 0) == 0
         assert not any(m.get("content") == PLANNING_RETRY_MESSAGE for m in agent.message_history)
 

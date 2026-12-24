@@ -17,7 +17,6 @@ the same Ollama), which then waited 8 h 14 min for the user.
 """
 import asyncio
 import importlib.util
-import json
 import logging
 import os
 import socket

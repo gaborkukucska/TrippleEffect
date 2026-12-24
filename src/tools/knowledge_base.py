@@ -1,5 +1,4 @@
 # START OF FILE src/tools/knowledge_base.py
-import asyncio
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional

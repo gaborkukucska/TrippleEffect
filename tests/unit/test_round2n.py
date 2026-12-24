@@ -23,7 +23,6 @@ Round 2n: fixtures from the 2026-10-20 23:11 - 2026-10-21 00:09 run with qwen3.5
 """
 import asyncio
 import importlib.util
-import json
 import logging
 import os
 import time

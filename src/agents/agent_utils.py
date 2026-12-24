@@ -3,14 +3,9 @@
 import logging
 from typing import List, Optional, Dict, Any
 
-# Assuming ModelInfo and PerformanceTracker structures.
-# from src.config.model_registry import ModelInfo # If strictly typed
-# from src.agents.performance_tracker import PerformanceTracker # If strictly typed
 
 logger = logging.getLogger(__name__)
 
-# Define a type alias for enriched model info for clarity, if needed
-# EnrichedModelInfo = Dict[str, Any] # or a TypedDict if preferred
 
 DEFAULT_PERFORMANCE_SCORE = 0.0  # For models without performance data
 DEFAULT_NUM_PARAMETERS = 0       # For models without parameter data, treat as smallest

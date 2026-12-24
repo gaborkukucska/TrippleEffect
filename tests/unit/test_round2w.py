@@ -13,7 +13,6 @@ The audit tests below check every registered tool, so a later change of a tool t
 import asyncio
 import importlib
 import inspect
-import json
 import re
 import shutil
 import types

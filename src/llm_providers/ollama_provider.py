@@ -1279,7 +1279,6 @@ class OllamaProvider(BaseLLMProvider):
                                              content_chunk = chunk_data["message"]["content"]
                                              if content_chunk:
                                                  streamed_content_chars += len(content_chunk)
-                                                 # logger.debug(f"OllamaProvider: Yielding response_chunk: {content_chunk[:100]}...") # Disabled to prevent log spam
                                                  yield {"type": "response_chunk", "content": content_chunk}
                                     if chunk_data.get("done", False):
                                         note_output_rate(f"{self.base_url}|{model}", chunk_data)  # Round 3f

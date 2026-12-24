@@ -135,7 +135,7 @@ if __name__ == '__main__':
 
 # ============================================================================== 1. a Python server is server code
 def test_python_socket_and_socketserver_servers_are_server_code(tmp_path):
-    from src.utils.program_run_check import is_server_source, server_entry, server_port
+    from src.utils.program_run_check import is_server_source, server_entry
     assert is_server_source("server/server.py", SELF_BIND_SERVER.format(port=8080))
     assert is_server_source("s.py", "import socketserver\nsocketserver.ThreadingTCPServer(('', 1), H)\n")
     assert is_server_source("s.py", "t = threading.Thread(target=httpd.serve_forever)\n")  # referenced, not called

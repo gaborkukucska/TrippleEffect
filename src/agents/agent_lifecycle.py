@@ -4,9 +4,7 @@ from typing import Dict, Any, Optional, List, Tuple
 import logging
 import uuid
 import time
-import fnmatch
 
-import re # Import re for pattern matching if needed later
 # Import necessary components from other modules
 from src.agents.core import Agent
 from src.llm_providers.base import BaseLLMProvider
@@ -175,7 +173,6 @@ async def _select_best_available_model( # Added current_rr_indices_override to s
 
             if selected_model_id_suffix:
                 if current_model_tier == "FREE":
-                    # is_free_model = ":free" in selected_model_id_suffix.lower()
                     # Local models are assumed fine for FREE tier in API-first.
                     pass
 
@@ -334,8 +331,6 @@ async def initialize_bootstrap_agents(manager: 'AgentManager'):
         logger.error(f"Lifecycle: Failed to create main sandboxes directory {main_sandbox_dir}: {e}")
 
     tasks = []
-    formatted_available_models = model_registry.get_formatted_available_models()
-    logger.debug("Lifecycle: Retrieved formatted available models for Admin AI prompt.")
 
     current_bootstrap_rr_indices: Dict[str, int] = {} # Initialize local RR index tracker
 
@@ -532,12 +527,10 @@ async def initialize_bootstrap_agents(manager: 'AgentManager'):
         # --- End added logging ---
 
         # Schedule agent creation task using the internal function
-            # tool_desc = manager.tool_descriptions_xml # No longer needed here
 
             # --- Load the INITIAL Conversation Prompt for Admin AI ---
             # The CycleHandler will load the state-appropriate prompt later.
         prompt_key = "admin_ai_conversation_prompt"
-        initial_conversation_prompt = settings.PROMPTS.get(prompt_key, f"--- {prompt_key} Instructions Missing ---")                
         logger.info(f"Lifecycle: Set INITIAL system prompt for '{BOOTSTRAP_AGENT_ID}' to '{prompt_key}'. State-specific prompts will be loaded by CycleHandler.")
             # --- End Initial Prompt Loading ---
 
@@ -893,14 +886,6 @@ async def _create_agent_internal(
     final_system_prompt = role_specific_prompt
     if not loading_from_session and not is_bootstrap:
         logger.debug(f"Lifecycle: Constructing final prompt for dynamic agent '{agent_id}'...")
-        from src.agents.constants import AGENT_TYPE_ADMIN, AGENT_TYPE_PM, AGENT_TYPE_WORKER
-        determined_agent_type = AGENT_TYPE_WORKER
-        if agent_id == BOOTSTRAP_AGENT_ID: determined_agent_type = AGENT_TYPE_ADMIN
-        elif agent_id.startswith("pm_"): determined_agent_type = AGENT_TYPE_PM
-        
-        standard_instr_key = manager.workflow_manager._standard_instructions_map.get(determined_agent_type, "standard_framework_instructions")
-        standard_info_template = settings.PROMPTS.get(standard_instr_key, "--- Standard Instructions Missing ---")
-        
         final_system_prompt = role_specific_prompt
         logger.info(f"Lifecycle: Using role-specific prompt for dynamic agent '{agent_id}'. WorkflowManager will finalize.")
     elif loading_from_session:

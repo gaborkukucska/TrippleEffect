@@ -3,24 +3,21 @@ import asyncio
 import json
 import logging
 from typing import TYPE_CHECKING, Dict, Any, Optional, List, Tuple
-import copy # Import copy for deepcopy
 import re # Import re for matching agent IDs
 import time # Import time for failed_tool_result timestamp
 
 # Import base types and tools
-from src.llm_providers.base import ToolResultDict, MessageDict  # type: ignore[import]
+from src.llm_providers.base import MessageDict  # type: ignore[import]
 from src.tools.manage_team import ManageTeamTool  # type: ignore[import]
 from src.tools.send_message import SendMessageTool  # type: ignore[import]
 from src.tools.project_management import ProjectManagementTool  # type: ignore[import]
-from src.tools.tool_parser import parse_tool_call  # type: ignore[import]
 
 # Import status constants and agent types
 from src.agents.constants import (  # type: ignore[import]
     AGENT_STATUS_IDLE, AGENT_STATUS_PROCESSING, AGENT_STATUS_EXECUTING_TOOL,
-    AGENT_TYPE_WORKER, AGENT_TYPE_PM, WORKER_STATE_WORK, BOOTSTRAP_AGENT_ID, AGENT_STATUS_ERROR,
+    AGENT_TYPE_WORKER, AGENT_TYPE_PM, BOOTSTRAP_AGENT_ID, AGENT_STATUS_ERROR,
     AGENT_STATUS_AWAITING_CG_REVIEW, AGENT_STATUS_AWAITING_USER_REVIEW_CG, # Added CG states
-    PM_STATE_REPORT_CHECK, PM_STATE_STARTUP, PM_STATE_BUILD_TEAM_TASKS,
-    PM_STATE_ACTIVATE_WORKERS, PM_STATE_WORK, WORKER_STATE_WAIT,
+    PM_STATE_REPORT_CHECK, WORKER_STATE_WAIT,
     CONSTITUTIONAL_GUARDIAN_AGENT_ID,  # Round 2o
     AGENT_TYPE_ADMIN,  # Round 5i
 )
@@ -32,7 +29,6 @@ from src.agents.prompt_utils import update_agent_prompt_team_id  # type: ignore[
 if TYPE_CHECKING:
     from src.agents.manager import AgentManager  # type: ignore[import]
     from src.agents.core import Agent  # type: ignore[import]
-    from src.agents.workflow_manager import AgentWorkflowManager  # type: ignore[import]
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +161,6 @@ class AgentInteractionHandler:
             return False, f"Failed to change state for agent '{agent_id}'.", None
 
     async def _handle_create_agent(self, params: Dict[str, Any], calling_agent_id: str) -> Tuple[bool, str, Optional[Dict]]:
-        from src.agents.constants import AGENT_TYPE_PM, PM_STATE_BUILD_TEAM_TASKS
         
         # Strict framework role validation removed per user request to allow LLM autonomy.
         agent_id_requested = params.get("agent_id")
@@ -361,7 +356,6 @@ class AgentInteractionHandler:
             logger.info(f"InteractionHandler: message from '{sender_id}' to '{resolved_target_id}' refused: a new request by message.")
             return {"status": "error", "message": refusal}, None
 
-        import time
         message_id = f"msg_{int(time.time() * 1000)}_{sender_id}"
         formatted_message: MessageDict = { 
             "role": "user", 
@@ -370,7 +364,7 @@ class AgentInteractionHandler:
         # Attach the ID as metadata to the message dict for programmatic access
         formatted_message["message_id"] = message_id
         # --- NEW DELIVERY LOGIC (PHASE W) ---
-        from src.agents.constants import WORKER_STATE_WAIT, PM_STATE_STANDBY, PM_STATE_REPORT_CHECK, ADMIN_STATE_STANDBY, ADMIN_STATE_CONVERSATION
+        from src.agents.constants import PM_STATE_STANDBY, ADMIN_STATE_STANDBY, ADMIN_STATE_CONVERSATION
         safe_states = [WORKER_STATE_WAIT, PM_STATE_STANDBY, ADMIN_STATE_STANDBY, ADMIN_STATE_CONVERSATION]
         
         # --- FIX: PM Interception for guarantees worker report acknowledgment ---
@@ -698,19 +692,6 @@ class AgentInteractionHandler:
                             agent_type_str = getattr(assignee_agent, 'agent_type', 'Unknown') if assignee_agent else 'Not Found'
                             logger.debug(f"InteractionHandler: Task '{action_performed}' successful for assignee '{assignee_id}'. Skipping worker activation because assignee is '{agent_type_str}'.")
 
-                    # Notification to the PM about worker activation can be added here if desired,
-                    # or handled by the PM agent itself when it processes the successful tool result.
-                    # For now, the activation is logged by activate_worker_with_task_details.
-                    # If direct PM notification from here is needed, it can be added.
-                    # Example:
-                    # pm_agent = agent
-                    # brief_task_desc = (task_description_for_worker[:70] + '...') if task_description_for_worker and len(task_description_for_worker) > 70 else task_description_for_worker
-                    # notification_content = f"[Framework Notification]: Worker '{assignee_id}' activated for task '{brief_task_desc}'."
-                    # pm_notification_message: MessageDict = {"role": "tool", "tool_call_id": f"worker_activation_{assignee_id}", "name": "framework_notification", "content": notification_content}
-                    # pm_agent.message_history.append(pm_notification_message)
-                    # if self._manager.current_session_db_id:
-                    #     await self._manager.db_manager.log_interaction(session_id=self._manager.current_session_db_id, agent_id=pm_agent.agent_id, role="system_framework_notification", content=notification_content)
-                    # await self._manager.send_to_ui({"type": "framework_notification_to_pm", "pm_agent_id": pm_agent.agent_id, "worker_agent_id": assignee_id, "task_description": task_description_for_worker, "message": notification_content})
 
                 elif assignee_id and not task_description_for_worker and action_performed in ["add_task", "modify_task"]:
                     logger.warning(f"InteractionHandler: Task '{action_performed}' successful for assignee '{assignee_id}', but no task description was found in the tool result. Worker cannot be properly activated with task details.")
@@ -737,11 +718,3 @@ class AgentInteractionHandler:
                     f"and '{assignee_id}' will start it next. Do not assign it again.")
         return (f"\n\n[Framework Notification]: Worker '{assignee_id}' has been automatically activated and is now working on "
                 f"this task. Do not re-assign this task.")
-
-    async def failed_tool_result(self, call_id: Optional[str], tool_name: Optional[str]) -> Optional[ToolResultDict]:
-        """
-        Generates a formatted error result dictionary for failed tool dispatch/validation.
-        """
-        error_content = f"[ToolExec Error: Failed dispatch for '{tool_name or 'unknown'}'. Invalid format or arguments.]";
-        final_call_id = call_id or f"invalid_call_{int(time.time())}";
-        return {"call_id": final_call_id, "name": tool_name or "unknown_tool", "content": error_content, "_raw_result": {"status": "error", "message": error_content}}

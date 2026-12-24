@@ -5,7 +5,6 @@ import re
 from typing import Dict, List, Optional, Set, Tuple, TYPE_CHECKING, Any
 import aiohttp
 from src.config.ollama_auth import auth_failure_hint, ollama_auth_headers
-import json
 import copy # Import copy for deepcopy in getters
 import ipaddress # For naming discovered providers
 
@@ -641,9 +640,6 @@ class ModelRegistry:
                                         if isinstance(n_params, (int, float)): # Can be float for e.g. scientific notation
                                             model_info["num_parameters"] = int(n_params)
                                             logger.debug(f"OpenRouter model '{model_info['id']}': parameters {model_info['num_parameters']}")
-                                        # Fallback: 'modality_max_tokens' is not num_params, but sometimes related to size
-                                        # else:
-                                        # context_length = m_data.get("context_length") # Example of another field
                                     processed_models.append(model_info)
                             self._raw_models["openrouter"] = processed_models
                             logger.info(f"Discovered {len(self._raw_models['openrouter'])} models from OpenRouter.")
@@ -799,10 +795,6 @@ class ModelRegistry:
         
         logger.debug(f"get_model_info: Could not find ModelInfo for model ID '{model_id}' (target: '{target_model_name}')")
         return None
-
-    def get_formatted_available_models(self) -> str:
-        """ Formats the available models for display using the helper method. """
-        return self._format_model_list_output(include_header=True)
 
     def is_model_available(self, provider: str, model_id: str) -> bool:
         """ Checks if a specific model ID is available under a given provider name (potentially dynamic). """

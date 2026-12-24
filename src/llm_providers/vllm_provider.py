@@ -1,6 +1,5 @@
 # START OF FILE src/llm_providers/vllm_provider.py
 import logging
-import json
 from typing import Optional, List, Dict, Any, AsyncGenerator
 
 from src.llm_providers.openai_provider import OpenAIProvider

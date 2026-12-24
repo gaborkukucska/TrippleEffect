@@ -10,7 +10,6 @@ Round 1d regression tests:
 """
 import asyncio
 from pathlib import Path
-import pytest
 
 import src.agents  # noqa: F401 - resolves pre-existing circular import order
 from src.tools.project_management import ProjectManagementTool

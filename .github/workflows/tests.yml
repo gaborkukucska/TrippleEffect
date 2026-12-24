@@ -15,6 +15,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ruff:  # Round 6j: unused imports and variables, undefined names (pyproject.toml, [tool.ruff])
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install "$(grep '^ruff' requirements-dev.txt | cut -d' ' -f1)"
+      - run: ruff check
+
   pytest:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

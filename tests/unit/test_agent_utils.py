@@ -1,6 +1,6 @@
 import unittest
 import logging
-from src.agents.agent_utils import sort_models_by_size_performance_id, DEFAULT_PERFORMANCE_SCORE, DEFAULT_NUM_PARAMETERS
+from src.agents.agent_utils import sort_models_by_size_performance_id
 
 # Disable most logging output for tests unless specifically testing logging
 logging.disable(logging.CRITICAL)

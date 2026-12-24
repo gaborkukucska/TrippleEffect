@@ -96,7 +96,6 @@ class SystemHelpTool(BaseTool):
 
             latest_log_file = max(log_files, key=lambda p: p.stat().st_mtime)
 
-            matching_lines = []
             query_lower = query.lower()
             agent_filter_regex = re.compile(re.escape(agent_filter)) if agent_filter else None
 

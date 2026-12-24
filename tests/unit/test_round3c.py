@@ -56,7 +56,6 @@ class Worker:
 
 
 def _manager(*agents):
-    team = [a for a in agents if a.agent_type == "worker"]
     return types.SimpleNamespace(
         agents={a.agent_id: a for a in agents}, current_project=PROJECT, current_session=SESSION,
         state_manager=types.SimpleNamespace(

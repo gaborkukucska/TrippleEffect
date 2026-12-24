@@ -1,14 +1,12 @@
 # START OF FILE src/core/database_manager.py
-import asyncio
 import logging
-import json
-from contextlib import contextmanager, asynccontextmanager
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import List, Optional, Dict, Any, Generator, AsyncGenerator
+from typing import List, Optional, Dict, Any, AsyncGenerator
 import datetime # Added for update timestamp
 
 # SQLAlchemy imports
-from sqlalchemy import create_engine, Column, Integer, String, Text, Float, DateTime, ForeignKey, JSON, Index, select, desc, func, update # Added update
+from sqlalchemy import Column, Integer, String, Text, Float, DateTime, ForeignKey, JSON, Index, select, desc, func, update # Added update
 from sqlalchemy.orm import sessionmaker, relationship
 from sqlalchemy.orm import declarative_base  # Round 2m: sqlalchemy.ext.declarative is deprecated since SQLAlchemy 2.0
 from sqlalchemy.sql import func as sql_func # Alias sql functions
@@ -16,7 +14,7 @@ from sqlalchemy.sql import text # Added for PRAGMA statements
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession # Use Async Engine
 
 # Import settings for DB path and BASE_DIR
-from src.config.settings import settings, BASE_DIR
+from src.config.settings import BASE_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +24,6 @@ DB_FILE_PATH = BASE_DIR / "data" / DEFAULT_DB_FILENAME
 DB_URL = f"sqlite+aiosqlite:///{DB_FILE_PATH}" # Use aiosqlite for async
 
 # Define the Base for declarative models
-from typing import Any
 Base: Any = declarative_base()
 
 # --- SQLAlchemy Models ---
@@ -304,16 +301,6 @@ class DatabaseManager:
                 logger.info(f"Marked session ID {session_id} as ended.")
             else:
                 logger.warning(f"Could not find session ID {session_id} to mark as ended.")
-
-    async def get_session_by_name(self, project_id: int, session_name: str) -> Optional[Session]:
-        """ Gets a specific session by project ID and session name. """
-        async with self.get_session() as session:
-            stmt = select(Session).where(Session.project_id == project_id, Session.name == session_name)
-            result = await session.execute(stmt)
-            db_session = result.scalars().first()
-            if db_session: logger.debug(f"Found session '{session_name}' (ID: {db_session.id}) for project ID {project_id}.")
-            else: logger.debug(f"Session '{session_name}' not found for project ID {project_id}.")
-            return db_session
 
     # --- *** NEW METHOD: Get Session ID by Name *** ---
     async def get_session_id_by_name(self, project_id: int, session_name: str) -> Optional[int]:

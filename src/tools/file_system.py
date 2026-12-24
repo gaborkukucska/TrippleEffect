@@ -8,7 +8,6 @@ import re # Import re for find_replace
 import shutil # Added for copy and move
 import datetime # Added for exists/stat
 import difflib # Added for fuzzy filename suggestions
-from diff_match_patch import diff_match_patch # Added for search_replace_block
 import git # Added for git integration
 from git.exc import InvalidGitRepositoryError, GitCommandError
 
@@ -3036,7 +3035,7 @@ Pushes changes to a remote repository.
             
         try:
             def git_init_sync():
-                repo = git.Repo.init(val_path)
+                git.Repo.init(val_path)
                 return "Initialized empty Git repository"
             
             result_output = await asyncio.to_thread(git_init_sync)

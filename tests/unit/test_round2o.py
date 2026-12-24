@@ -13,7 +13,6 @@ remote Ollama server).
 * The plan "WiFi Snake Game" became one more session of the project of the night before (same folder, empty workspace).
 """
 import asyncio
-import json
 import logging
 import shutil
 import types

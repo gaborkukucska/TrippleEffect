@@ -3,18 +3,14 @@ import logging
 logging.info("manager.py: Module loading started...")
 
 import asyncio
-from typing import Dict, Any, Optional, List, Tuple, Set
+from typing import Dict, Any, Optional, List, Tuple
 import json
-import os
-import traceback
 import time
 import uuid
-import fnmatch
-import copy
 import re
 
 logging.info("manager.py: Importing database_manager...")
-from src.core.database_manager import db_manager, close_db_connection, Project as DBProject, Session as DBSession
+from src.core.database_manager import db_manager, close_db_connection
 logging.info("manager.py: Imported database_manager.")
 
 logging.info("manager.py: Importing constants...")
@@ -24,8 +20,7 @@ from src.agents.tool_activity import PM_STANDBY_ALL_DONE_AUDIT_MESSAGE  # Round 
 WORKSPACE_LISTING_SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".pytest_cache", ".venv", "venv",
                                          ".mypy_cache", ".te_background", "dist", "build"})
 from src.agents.constants import (
-    AGENT_STATUS_IDLE, AGENT_STATUS_ERROR, BOOTSTRAP_AGENT_ID, ADMIN_STATE_CONVERSATION,
-    AGENT_TYPE_PM, AGENT_TYPE_WORKER, PM_STATE_WORK, PM_STATE_MANAGE, PM_STATE_STARTUP,
+    AGENT_STATUS_IDLE, AGENT_STATUS_ERROR, BOOTSTRAP_AGENT_ID, AGENT_TYPE_PM, AGENT_TYPE_WORKER, PM_STATE_MANAGE, PM_STATE_STARTUP,
     PM_STATE_STANDBY, WORKER_STATE_WORK, WORKER_STATE_WAIT, PM_STATE_REPORT_CHECK,
     AGENT_STATUS_AWAITING_USER_REVIEW_CG, # Added for CG concern resolution
     PM_STATE_AUDIT,  # Round 4d: used by _check_pm_completion_status (a NameError before) and the standby audit move
@@ -41,7 +36,7 @@ from src.agents.cycle_components.cycle_context import CycleContext
 logging.info("manager.py: Imported CycleContext.")
 
 logging.info("manager.py: Importing settings...")
-from src.config.settings import settings, model_registry, BASE_DIR
+from src.config.settings import settings, model_registry
 logging.info("manager.py: Imported settings.")
 
 logging.info("manager.py: Importing websocket_manager...")
@@ -84,7 +79,6 @@ logging.info("manager.py: Importing workflow_manager...")
 from src.agents.workflow_manager import AgentWorkflowManager # Ensures this is imported
 logging.info("manager.py: Imported workflow_manager.")
 
-from pathlib import Path
 
 logging.info("manager.py: Importing BaseLLMProvider...")
 from src.llm_providers.base import BaseLLMProvider
@@ -499,6 +493,7 @@ class AgentManager:
     async def cleanup_providers(self):
         logger.info("Manager: Cleaning up LLM providers, saving metrics, quarantine, stopping timers, closing DB...");
         await self.stop_pm_manage_timer()
+        await self.stop_cg_heartbeat_timer()  # Round 6j: it went on during the shutdown, with the database closed
         if self.current_session_db_id: await self.db_manager.end_session(self.current_session_db_id); self.current_session_db_id = None # type: ignore
         active_providers = {agent.llm_provider for agent in self.agents.values() if agent.llm_provider}
         provider_tasks = [asyncio.create_task(self._close_provider_safe(p)) for p in active_providers if hasattr(p, 'close_session')]
@@ -549,8 +544,6 @@ class AgentManager:
                         
                             # Enhanced loop prevention: Check if agent is cycling too frequently
                             current_time = time.time()
-                            last_check_time = getattr(agent, '_last_periodic_check_time', 0)
-                            time_since_last_check = current_time - last_check_time
                         
                             # Track cycle frequency
                             if not hasattr(agent, '_periodic_cycle_count'):
@@ -1192,7 +1185,7 @@ class AgentManager:
                 return "blocked"
 
         # --- BLOCK PREEMPTIVE ACTIVATION IF WORKER IS BUSY ---
-        from src.agents.constants import WORKER_STATE_REPORT, WORKER_STATE_WORK, WORKER_STATE_DECOMPOSE
+        from src.agents.constants import WORKER_STATE_REPORT, WORKER_STATE_DECOMPOSE
         if worker_agent.state in [WORKER_STATE_REPORT, WORKER_STATE_WORK, WORKER_STATE_DECOMPOSE]:
             logger.info(f"AgentManager: Worker '{worker_agent_id}' is currently in '{worker_agent.state}'. "
                         f"Task '{task_id_from_tool}' is assigned but activation is deferred. "
@@ -1255,7 +1248,6 @@ class AgentManager:
         # --- Generate workspace file listing for shared awareness ---
         workspace_listing = ""
         try:
-            from pathlib import Path
             if self.current_project and self.current_session:
                 safe_project_name = re.sub(r'[^\w\-. ]', '_', self.current_project)
                 workspace_path = settings.PROJECTS_BASE_DIR / safe_project_name / self.current_session / "shared_workspace"
@@ -1356,9 +1348,6 @@ class AgentManager:
                 logger.warning(f"PM completion check: project_management tool not available for agent '{agent.agent_id}'")
                 return False
                 
-            # Get the current project name from the agent's config
-            project_name = agent.agent_config.get("config", {}).get("project_name_context", "Unknown Project")
-            
             # Call the project_management tool indirectly without agent state changes
             raw_result = await self.tool_executor.execute_tool(
                 agent_id=agent.agent_id,

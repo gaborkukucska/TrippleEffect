@@ -1,7 +1,6 @@
 # START OF FILE src/tools/web_search.py
 import asyncio
 import logging
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import aiohttp
 from bs4 import BeautifulSoup

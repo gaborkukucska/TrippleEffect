@@ -180,14 +180,6 @@ def summary_state(agent_type: Optional[str]) -> str:
     return _SUMMARY_STATE.get(str(agent_type or ""), "worker_report")
 
 
-def look_around_call(agent_type: Optional[str]) -> str:
-    """A simple, always allowed first step for an agent that is stuck (a call its type is offered in its working states)."""
-    if str(agent_type or "") in (PM, ADMIN):
-        return call_text("project_management", action="list_tasks")
-    return call_text("project_management", action="list_tasks") + " (your tasks), or " + call_text(
-        "file_system", action="list", path=".")
-
-
 def native_tool_calling() -> bool:
     """True when agents call tools natively (settings.NATIVE_TOOL_CALLING_ENABLED, the default)."""
     try:

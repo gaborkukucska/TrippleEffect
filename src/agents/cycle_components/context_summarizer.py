@@ -158,7 +158,6 @@ class ContextSummarizer:
         Returns:
             True if summarization should be triggered
         """
-        from src.config.settings import settings
         if force:
             logger.warning(f"Context summarization FORCED for agent {agent_id}: its last reply found the context window full.")
             return True

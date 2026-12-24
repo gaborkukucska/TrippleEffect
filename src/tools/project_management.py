@@ -1,7 +1,7 @@
 # START OF FILE src/tools/project_management.py
 import logging
 from pathlib import Path, PurePosixPath
-from typing import Dict, Any, Optional, TYPE_CHECKING # Import TYPE_CHECKING
+from typing import Dict, Any, Optional # Import TYPE_CHECKING
 import re
 import json
 import asyncio
@@ -1244,7 +1244,6 @@ def foreign_file_creation_error(manager: Any, agent_id: Optional[str], project_n
                         "about tests: finish ITS files and mark it finished first; write the tests when you work on that "
                         "task (the PM may also give it to another worker, and the file goes with it). To check your code "
                         "now, run it directly with command_executor (e.g. `node -e \"...\"` or `python -c \"...\"`).")
-                continue
             if not assignee:
                 # Round 3y: a planned task that nobody has yet still owns the files it names. 2026-10-27 11:34:19 W1
                 # ("Kick-off Task 1: ... core game logic ... in src/game.js") wrote tests/test_game.js, the file of the

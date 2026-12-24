@@ -4,14 +4,11 @@ from typing import Any, Dict, List, Optional
 
 from src.tools.base import BaseTool, ToolParameter
 import logging
-import json # For potentially validating JSON config strings later
 
 # Import agent type and state constants to list them in usage
 from src.agents.constants import (
-    AGENT_TYPE_ADMIN, AGENT_TYPE_PM, AGENT_TYPE_WORKER,
     PM_STATE_STARTUP, PM_STATE_WORK, PM_STATE_MANAGE,
     WORKER_STATE_STARTUP, WORKER_STATE_WORK, WORKER_STATE_WAIT,
-    ADMIN_STATE_STARTUP, ADMIN_STATE_CONVERSATION, ADMIN_STATE_PLANNING, ADMIN_STATE_WORK_DELEGATED,
     BOOTSTRAP_AGENT_ID, DEFAULT_STATE
 )
 

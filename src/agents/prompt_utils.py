@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Optional
 # Type hinting for AgentManager if needed, avoid circular import
 if TYPE_CHECKING:
     from src.agents.manager import AgentManager
-    from src.agents.core import Agent
 
 logger = logging.getLogger(__name__)
 

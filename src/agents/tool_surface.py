@@ -330,20 +330,4 @@ def not_configured_note(tool_name: str) -> str:
     return f"`{tool_name}` cannot be used on this installation."
 
 
-def skipped_tools(manager: Any, agent: Any) -> List[str]:
-    """Everything offered_tool_names() must skip for this agent now: `resolve_concern` without a concern that waits for its
-    decision (Round 2o), and the hidden tools above."""
-    skip: List[str] = []
-    tools = getattr(getattr(manager, "tool_executor", None), "tools", None)
-    names = list(tools.keys()) if isinstance(tools, dict) else None
-    try:
-        escalation = getattr(manager, "cg_escalation", None)
-        if names is None or "resolve_concern" in names:
-            if escalation is None or not escalation.pending_for_decider(getattr(agent, "agent_id", None)):
-                skip.append("resolve_concern")
-    except Exception:
-        skip.append("resolve_concern")
-    skip.extend(hidden_tools(agent, names))
-    return skip
-
 # END OF FILE src/agents/tool_surface.py

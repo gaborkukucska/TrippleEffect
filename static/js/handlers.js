@@ -1088,23 +1088,6 @@ export const handleAgentFormSubmit = async (event) => {
     }
 };
 
-
-export const handleDeleteAgentConfig = async (agentId) => {
-    console.log(`Handler: Delete config requested for agent: ${agentId}`);
-    if (!confirm(`Are you sure you want to delete the static configuration for agent '${agentId}'? This requires an application restart.`)) {
-        return;
-    }
-    try {
-        const result = await api.makeApiCall(`/api/config/agents/${agentId}`, 'DELETE');
-        console.log(`Handler: Agent delete successful.`, result);
-        ui.displayMessage(escapeHTML(result.message), 'system_event', 'internal-comms-area', 'system');
-        configView.loadStaticAgentConfig(); // Refresh list
-    } catch (error) {
-        // Error message displayed by makeApiCall
-        console.error(`Handler: Error deleting agent config for ${agentId}:`, error);
-    }
-};
-
 // --- Session Management Handlers ---
 export const handleProjectSelectionChange = () => {
     if (DOM.projectSelect) {

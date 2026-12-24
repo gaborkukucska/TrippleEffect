@@ -2,13 +2,11 @@
 import asyncio
 import json
 import logging
-import time
 import copy
 import os
 import tempfile
 from pathlib import Path
-from typing import Dict, Any, Optional, List, Tuple
-import copy
+from typing import Dict, Any, Optional
 
 # Define path for storing metrics (consider making this configurable later)
 METRICS_FILE_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "model_performance_metrics.json"
@@ -23,12 +21,6 @@ class ModelMetrics(Dict):
         self.setdefault("failure_count", 0)
         self.setdefault("total_duration_ms", 0.0) # Use float for potentially fractional ms
         self.setdefault("call_count", 0)
-        # Optional future additions:
-        # self.setdefault("total_prompt_tokens", 0)
-        # self.setdefault("total_completion_tokens", 0)
-        # self.setdefault("last_success_ts", 0)
-        # self.setdefault("last_failure_ts", 0)
-        # self.setdefault("cumulative_score", 0.0) # For more advanced ranking
 
 class ModelPerformanceTracker:
     """
@@ -161,16 +153,11 @@ class ModelPerformanceTracker:
             if success:
                 model_stats["success_count"] += 1
                 model_stats["total_duration_ms"] += duration_ms
-                # model_stats["last_success_ts"] = int(time.time())
             else:
                 model_stats["failure_count"] += 1
-                # model_stats["last_failure_ts"] = int(time.time())
 
             logger.debug(f"Updated metrics for {provider}/{model_id}: {model_stats}")
 
-            # --- Optional: Trigger periodic save ---
-            # if model_stats["call_count"] % 10 == 0: # Save every 10 calls for this model, for example
-            #     asyncio.create_task(self.save_metrics())
 
     def get_metrics(self, provider: Optional[str] = None, model_id: Optional[str] = None) -> Dict[str, Any]:
         """
@@ -186,74 +173,5 @@ class ModelPerformanceTracker:
             return metrics_copy.get(provider, {})
         else:
             return metrics_copy
-
-    def _calculate_score(self, stats: ModelMetrics, min_calls_threshold: int = 5) -> float:
-        """
-        Calculates a simple performance score for ranking.
-        Prioritizes success rate, penalizes high latency.
-        Returns a lower score if below the call threshold.
-        Higher score is better.
-        """
-        call_count = stats["call_count"]
-        if call_count == 0:
-            return -1.0 # No data, lowest score
-
-        success_count = stats["success_count"]
-        success_rate = success_count / call_count if call_count > 0 else 0.0
-
-        # Calculate average duration for successful calls only
-        avg_duration_ms = stats["total_duration_ms"] / success_count if success_count > 0 else float('inf')
-
-        # Simple scoring: High success rate is primary, low latency is secondary.
-        # Normalize latency penalty - e.g., penalize more for > 10s avg duration.
-        # Adjust scaling factors as needed.
-        latency_penalty = 0.0
-        if avg_duration_ms > 10000: # Penalize significantly over 10 seconds
-             latency_penalty = min(0.3, (avg_duration_ms / 100000.0)) # Max penalty 0.3
-        elif avg_duration_ms > 3000: # Smaller penalty over 3 seconds
-             latency_penalty = min(0.1, (avg_duration_ms / 50000.0)) # Max penalty 0.1
-
-        score = (success_rate * 0.8) + ((1.0 - latency_penalty) * 0.2)
-
-        # Penalize models with very few calls to avoid ranking sparse data too high
-        if call_count < min_calls_threshold:
-            score *= (call_count / min_calls_threshold) # Scale down score linearly
-
-        return round(score, 4)
-
-
-    def get_ranked_models(self, provider: Optional[str] = None, min_calls: int = 3) -> List[Tuple[str, str, float, Dict]]:
-        """
-        Returns a list of models ranked by performance score (higher is better).
-        Can be filtered by provider.
-
-        Args:
-            provider (Optional[str]): If specified, rank only models for this provider.
-            min_calls (int): Minimum number of calls required for a model to be fully ranked.
-
-        Returns:
-            List[Tuple[str, str, float, Dict]]: List of (provider, model_id, score, metrics_dict) sorted by score descending.
-        """
-        ranked_list = []
-        metrics_to_rank = self.get_metrics(provider=provider) # Get relevant part of metrics
-
-        if provider and isinstance(metrics_to_rank, dict): # Ranking within a specific provider
-             prov_name = provider
-             for model_id, stats_dict in metrics_to_rank.items():
-                 stats = ModelMetrics(stats_dict) # Ensure it's ModelMetrics obj
-                 score = self._calculate_score(stats, min_calls_threshold=min_calls)
-                 ranked_list.append((prov_name, model_id, score, stats))
-        elif not provider and isinstance(metrics_to_rank, dict): # Ranking across all providers
-            for prov_name, models_dict in metrics_to_rank.items():
-                 if isinstance(models_dict, dict):
-                    for model_id, stats_dict in models_dict.items():
-                         stats = ModelMetrics(stats_dict)
-                         score = self._calculate_score(stats, min_calls_threshold=min_calls)
-                         ranked_list.append((prov_name, model_id, score, stats))
-
-        # Sort by score descending (higher score is better)
-        ranked_list.sort(key=lambda item: item[2], reverse=True)
-
-        return ranked_list
 
 # --- Helper for atomic writes (needed for save_metrics) ---

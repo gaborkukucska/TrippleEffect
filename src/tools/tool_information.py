@@ -4,7 +4,6 @@ from typing import Any, Dict, List, Optional, TYPE_CHECKING
 from pathlib import Path
 
 from src.tools.base import BaseTool, ToolParameter
-from src.tools.error_handler import tool_error_handler, ErrorType
 # --- NEW: Import agent type constants ---
 from src.agents.constants import AGENT_TYPE_ADMIN, AGENT_TYPE_PM, AGENT_TYPE_WORKER
 # --- END NEW ---
@@ -183,7 +182,6 @@ class ToolInformationTool(BaseTool):
         return tool_auth_level == AGENT_TYPE_WORKER
 
     def _get_info(self, agent_id: str, agent_type: str, tool_name_req: str, sub_action_req: Optional[str], manager: 'AgentManager') -> Dict[str, Any]:
-        CATEGORY_MAP = {"project_management": "Project", "manage_team": "Team", "send_message": "Communication", "file_system": "FileSystem", "code_editor": "FileSystem", "command_executor": "System", "knowledge_base": "System", "tool_information": "System", "system_help": "System", "web_search": "Web", "github_tool": "Web", "asset_search": "Web"}
         
         if tool_name_req.lower() == 'all':
             usage_info = []

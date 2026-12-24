@@ -1,7 +1,7 @@
 import json
 import re
 import logging
-from typing import List, Tuple, Dict, Any
+from typing import List
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,6 @@ class JSONValidator:
                 'applied_fixes': []
             }
             
-        original_content = json_content
         applied_fixes = []
         
         # Step 1: Remove markdown code fences

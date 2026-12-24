@@ -8,7 +8,7 @@ from src.agents.constants import (
     RETRYABLE_EXCEPTIONS, RETRYABLE_STATUS_CODES
 )
 # Import PROVIDER_LEVEL_ERRORS from failover_handler for consistency
-from src.agents.failover_handler import PROVIDER_LEVEL_ERRORS, is_provider_level_error  # Round 3u: + gateway errors
+from src.agents.failover_handler import is_provider_level_error  # Round 3u: + gateway errors
 
 
 if TYPE_CHECKING:

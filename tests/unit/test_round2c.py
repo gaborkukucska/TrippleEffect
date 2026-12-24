@@ -8,7 +8,6 @@
 """
 import asyncio
 import json
-import logging
 from types import SimpleNamespace
 
 import pytest

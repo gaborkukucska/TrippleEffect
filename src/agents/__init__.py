@@ -8,7 +8,6 @@ from .manager import AgentManager # AgentManager is now fully defined
 from .cycle_components import (
     CycleContext,
     PromptAssembler,
-    LLMCaller,
     CycleOutcomeDeterminer,
     NextStepScheduler
 )
@@ -27,17 +26,12 @@ except Exception as e:
     import logging as temp_logging # Use a temporary logger if main logging isn't configured yet
     temp_logger = temp_logging.getLogger("agents_init_forward_ref_debug")
     temp_logger.error(f"Error calling update_refs in src.agents.__init__.py: {e}", exc_info=True)
-    # temp_logger.error(f"  Type of Agent: {type(Agent)}")
-    # temp_logger.error(f"  Type of AgentManager: {type(AgentManager)}")
-    # temp_logger.error(f"  Type of WorkflowResult: {type(WorkflowResult)}")
-    # raise # Re-raise if you want to halt on error
 
 __all__ = [
     "Agent",
     "AgentManager",
     "CycleContext",
     "PromptAssembler",
-    "LLMCaller",
     "CycleOutcomeDeterminer",
     "NextStepScheduler",
     "WorkflowResult", # Export WorkflowResult if it's useful outside

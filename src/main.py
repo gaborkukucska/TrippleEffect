@@ -1,14 +1,12 @@
 # START OF FILE src/main.py
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
 from pathlib import Path
 import os
 import subprocess
 import signal
-import shutil
-import aiohttp # Required for proxy readiness check
 from dotenv import load_dotenv
 import logging
 import logging.handlers
@@ -47,23 +45,11 @@ file_handler.setLevel(log_level)
 
 # Add handlers to the root logger
 root_logger = logging.getLogger()
-# Clear existing handlers if necessary (especially in reload scenarios)
-if root_logger.hasHandlers():
-    # Be careful not to remove handlers added by libraries if needed,
-    # but for basic setup, clearing default handlers is usually fine.
-    # root_logger.handlers.clear() # Temporarily commented out, check if needed
-    pass
 root_logger.addHandler(file_handler)
 
 # Add Console Handler (ensure logs also go to console)
 # basicConfig should add a StreamHandler by default if no handlers are present.
 # If running with uvicorn and its logging, this might duplicate. Check output.
-# If needed:
-# console_handler = logging.StreamHandler()
-# console_handler.setFormatter(log_formatter)
-# console_handler.setLevel(log_level)
-# if not any(isinstance(h, logging.StreamHandler) for h in root_logger.handlers):
-#      root_logger.addHandler(console_handler)
 
 
 logger = logging.getLogger(__name__) # Get logger for this module
@@ -78,8 +64,7 @@ from src.agents.manager import AgentManager
 # --- End Import ---
 
 # Import ModelRegistry instance and settings
-from src.config.settings import model_registry, settings
-from src.config.model_registry import DEFAULT_OLLAMA_PORT
+from src.config.settings import model_registry
 
 # --- Import Database Manager ---
 from src.core.database_manager import db_manager, close_db_connection # Import manager and close function
@@ -300,7 +285,7 @@ if __name__ == "__main__":
                             print("\r\n[Ctrl+C detected] Initiating graceful shutdown...", flush=True)
                             os.kill(os.getpid(), signal.SIGINT)
                             break
-                except Exception as e:
+                except Exception:
                     pass
 
             listener_th = threading.Thread(target=_listen_for_ctrl_q, daemon=True)
@@ -316,7 +301,6 @@ if __name__ == "__main__":
     valid_uvicorn_levels = ['critical', 'error', 'warning', 'info', 'debug', 'trace']
     if uvicorn_log_level not in valid_uvicorn_levels:
         logger.warning(f"Processed LOG_LEVEL '{log_level_str}' is invalid for Uvicorn. Defaulting Uvicorn log level to 'info'.")
-        # uvicorn_log_level = 'info' # No longer needed
 
     logger.info(f"Starting Uvicorn server directly (using root logger level: {log_level_str})...")
     # Remove log_level parameter to let Uvicorn use the already configured root logger

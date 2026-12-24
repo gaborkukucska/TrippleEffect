@@ -1,10 +1,10 @@
 # START OF FILE src/agents/cycle_components/prompt_assembler.py
 import logging
 import json
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Optional
 
 from src.llm_providers.base import MessageDict
-from src.agents.constants import BOOTSTRAP_AGENT_ID, AGENT_TYPE_WORKER, AGENT_TYPE_PM, WORKER_STATE_REPORT, WORKER_STATE_WORK, WORKER_STATE_WAIT
+from src.agents.constants import BOOTSTRAP_AGENT_ID, AGENT_TYPE_WORKER, AGENT_TYPE_PM, WORKER_STATE_REPORT, WORKER_STATE_WORK
 from src.config.settings import settings
 
 if TYPE_CHECKING:

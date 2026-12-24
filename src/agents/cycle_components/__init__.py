@@ -7,7 +7,6 @@ from src.agents.core import Agent
 # Make components available for import if needed, e.g.:
 from .cycle_context import CycleContext
 from .prompt_assembler import PromptAssembler
-from .llm_caller import LLMCaller
 from .outcome_determiner import CycleOutcomeDeterminer
 from .next_step_scheduler import NextStepScheduler
 from .agent_health_monitor import AgentHealthMonitor

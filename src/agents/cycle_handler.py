@@ -6,18 +6,16 @@ import time
 import re
 from typing import TYPE_CHECKING, Dict, Any, Optional, List, Tuple
 
-from src.llm_providers.base import ToolResultDict, MessageDict  # type: ignore[import]
+from src.llm_providers.base import MessageDict  # type: ignore[import]
 from src.agents.core import Agent  # type: ignore[import]
 from src.config.settings import settings  # type: ignore[import]
 
 from src.agents.constants import (  # type: ignore[import]
-    AGENT_STATUS_IDLE, AGENT_STATUS_PROCESSING, AGENT_STATUS_PLANNING,
-    AGENT_STATUS_EXECUTING_TOOL, AGENT_STATUS_AWAITING_TOOL,
-    AGENT_STATUS_AWAITING_CG_REVIEW, AGENT_STATUS_AWAITING_USER_REVIEW_CG, # Added for CG
+    AGENT_STATUS_IDLE, AGENT_STATUS_PROCESSING, AGENT_STATUS_AWAITING_USER_REVIEW_CG, # Added for CG
     AGENT_STATUS_ERROR, AGENT_TYPE_ADMIN, AGENT_TYPE_PM, AGENT_TYPE_WORKER,
     ADMIN_STATE_PLANNING, ADMIN_STATE_CONVERSATION, ADMIN_STATE_STARTUP, ADMIN_STATE_WORK, ADMIN_STATE_STANDBY,
-    PM_STATE_STARTUP, PM_STATE_MANAGE, PM_STATE_WORK, PM_STATE_BUILD_TEAM_TASKS, PM_STATE_ACTIVATE_WORKERS, PM_STATE_STANDBY,
-    PM_STATE_REPORT_CHECK, PM_STATE_AUDIT,
+    PM_STATE_MANAGE, PM_STATE_BUILD_TEAM_TASKS, PM_STATE_ACTIVATE_WORKERS, PM_STATE_STANDBY,
+    PM_STATE_AUDIT,
     WORKER_STATE_WAIT, WORKER_STATE_WORK, WORKER_STATE_TEST, WORKER_STATE_REPORT, WORKER_STATE_DECOMPOSE,
     REQUEST_STATE_TAG_PATTERN,
     CONSTITUTIONAL_GUARDIAN_AGENT_ID, # Added for CG
@@ -25,14 +23,10 @@ from src.agents.constants import (  # type: ignore[import]
 )
 
 # Import for keyword extraction
-from src.utils.text_utils import extract_keywords_from_text  # type: ignore[import]
-from src.tools.knowledge_base import KnowledgeBaseTool  # type: ignore[import]
-from src.tools.error_handler import tool_error_handler, ErrorType  # type: ignore[import]
 
 from src.agents.cycle_components import (  # type: ignore[import]
     CycleContext,
     PromptAssembler,
-    LLMCaller, 
     CycleOutcomeDeterminer,
     NextStepScheduler,
     AgentHealthMonitor
@@ -58,7 +52,6 @@ if TYPE_CHECKING:
     from src.agents.interaction_handler import AgentInteractionHandler  # type: ignore[import]
 
 
-import logging
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
 
@@ -810,8 +803,6 @@ class AgentCycleHandler:
         if not text or not text.strip():
             return False
             
-        text_lower = text.lower()
-        
         # Get available tool names for pattern matching
         if not (hasattr(self._manager, 'tool_executor') and 
                 hasattr(self._manager.tool_executor, 'tools') and 
@@ -1083,14 +1074,6 @@ class AgentCycleHandler:
     # Round 3v: the unused _generate_empty_response_guidance / _generate_admin_work_completion_message were removed: they
     # told the Admin AI to write `{"action": "list_tools"}` as text and to request state='conversation'. The Guardian's
     # guidance (agent_health_monitor) is the one that is used.
-
-    def _has_too_many_recent_system_messages(self, agent: Agent, threshold: int = 3, lookback: int = 5) -> bool:
-        """Check if too many recent system messages would flood the LLM context."""
-        if not agent.message_history:
-            return False
-        recent = agent.message_history[-lookback:]
-        system_count = sum(1 for m in recent if m.get("role") == "system")
-        return system_count >= threshold
 
     def _deduplicate_pm_framework_messages(self, agent: Agent) -> None:
         """
@@ -1383,7 +1366,6 @@ class AgentCycleHandler:
         return None
 
     async def run_cycle(self, agent: Agent, retry_count: int = 0): # pyright: ignore[reportGeneralTypeIssues]
-        import asyncio
         if not hasattr(self._manager, '_agent_cycle_locks'):
             self._manager._agent_cycle_locks = {}
             
@@ -1655,7 +1637,6 @@ class AgentCycleHandler:
                     if event_type == "error":
                         context.last_error_obj = event.get('_exception_obj', ValueError(event.get('content', 'Unknown Agent Core Error')))
                         context.last_error_content = event.get("content", "[CycleHandler Error]: Unknown error from agent processing.")
-                        # self._outcome_determiner.determine_cycle_outcome(context) # Moved to after recheck logic
                         if context.current_db_session_id:
                             await self._manager.db_manager.log_interaction(session_id=context.current_db_session_id, agent_id=agent.agent_id, role="system_error", content=context.last_error_content)
                         llm_stream_ended_cleanly = False; break
@@ -1761,14 +1742,12 @@ class AgentCycleHandler:
                         
                         # Try JSON validation and recovery
                         recovered_json = None
-                        recovery_attempted = False
                         if raw_llm_response_with_error:
                             try:
                                 validation_result = self._json_validator.validate_json(raw_llm_response_with_error)
                                 if not validation_result['is_valid']:
                                     logger.info(f"CycleHandler: Attempting JSON recovery for agent '{agent.agent_id}'")
                                     recovery_result = self._json_validator.recover_json(raw_llm_response_with_error)
-                                    recovery_attempted = True
                                     
                                     if recovery_result['success']:
                                         recovered_json = recovery_result['recovered_json']
@@ -1803,9 +1782,7 @@ class AgentCycleHandler:
                         
                         # CRITICAL FIX: Enhanced JSON error feedback deduplication to prevent accumulation
                         # Create broader error signatures to catch similar JSON errors
-                        safe_parsing_msg = parsing_error_msg or ""
                         base_error_signature = f"json_error_{malformed_tool_name}"
-                        detailed_error_signature = f"malformed_{malformed_tool_name}_{safe_parsing_msg[:30]}"
                         
                         if not hasattr(agent, '_recent_error_feedback'):
                             agent._recent_error_feedback = {}

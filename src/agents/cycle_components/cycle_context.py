@@ -1,11 +1,10 @@
 # START OF FILE src/agents/cycle_components/cycle_context.py
 import time
-from typing import TYPE_CHECKING, Optional, List, Dict, Any, Set
+from typing import TYPE_CHECKING, Optional, List, Dict, Any
 from pydantic import BaseModel, Field, ConfigDict
-import asyncio # For asyncio.Lock
 
 # Import base types and Agent class if needed for type hinting
-from src.llm_providers.base import MessageDict, ToolResultDict
+from src.llm_providers.base import MessageDict
 
 # Forward references for Agent and AgentManager
 if TYPE_CHECKING:

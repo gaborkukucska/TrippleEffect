@@ -1,6 +1,6 @@
 # START OF FILE src/api/websocket_manager.py
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from typing import List, Dict, Optional, Any
+from typing import List, Optional
 import json
 import asyncio # Import asyncio for create_task
 import logging # Added logging

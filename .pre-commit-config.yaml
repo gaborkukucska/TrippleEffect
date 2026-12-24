@@ -1,0 +1,10 @@
+# START OF FILE .pre-commit-config.yaml
+# Round 6j, optional: .venv/bin/pre-commit install - then ruff (the version of requirements-dev.txt) checks every commit
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check
+        entry: .venv/bin/ruff check
+        language: system
+        types: [python]

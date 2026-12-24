@@ -13,7 +13,6 @@ import logging
 import shutil
 import types
 from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
 

@@ -26,7 +26,6 @@ taskw<3 # Added for tasklib
 tasklib<3 # Added for Project Management Tool
 python-nmap<1.0 # Added for nmap-based network discovery
 GitPython>=3.1.43,<4 # Added for Git integration in FileSystemTool
-diff-match-patch>=20230430 # Added for Aider-style Search/Replace in FileSystemTool
 tzdata # Fallback timezone data for environments like Termux missing system zoneinfo
 libzim>=3.4.0,<4 # Dealing with .zim files for knowledge
 

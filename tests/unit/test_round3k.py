@@ -14,7 +14,6 @@ import json
 import logging
 import shutil
 import subprocess
-import sys
 import time
 import types
 from contextlib import contextmanager

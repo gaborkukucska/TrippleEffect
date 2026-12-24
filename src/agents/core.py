@@ -4,12 +4,9 @@ import json
 import re # For XML parsing
 import os
 import time # For call IDs
-import traceback # For detailed error logging
 from typing import Dict, Any, List, Optional, Tuple, AsyncGenerator
 from pathlib import Path
-import html # For unescaping XML parameter values
 import logging
-import xml.etree.ElementTree as ET # For parsing workflow trigger content
 
 # Import settings for defaults and BASE_DIR
 from src.config.settings import settings, BASE_DIR
@@ -19,17 +16,15 @@ from src.llm_providers.base import BaseLLMProvider, MessageDict, ToolResultDict
 
 # Import the parser function
 from src.agents.agent_tool_parser import find_and_parse_xml_tool_calls
-from src.agents.tool_activity import state_tool_allowlist, is_call_imitation_text  # Round 2k, 2o
+from src.agents.tool_activity import is_call_imitation_text  # Round 2k, 2o
 
 # --- Import status and state constants ---
 from src.agents.constants import (
-    AGENT_STATUS_IDLE, AGENT_STATUS_PROCESSING, AGENT_STATUS_PLANNING,
-    AGENT_STATUS_AWAITING_TOOL, AGENT_STATUS_EXECUTING_TOOL, AGENT_STATUS_ERROR,
+    AGENT_STATUS_IDLE, AGENT_STATUS_PLANNING,
+    AGENT_STATUS_EXECUTING_TOOL, AGENT_STATUS_ERROR,
     AGENT_TYPE_ADMIN, AGENT_TYPE_PM, AGENT_TYPE_WORKER,
-    ADMIN_STATE_STARTUP, ADMIN_STATE_CONVERSATION, ADMIN_STATE_PLANNING, ADMIN_STATE_WORK_DELEGATED, ADMIN_STATE_WORK,
-    PM_STATE_STARTUP, PM_STATE_WORK, PM_STATE_MANAGE, PM_STATE_AUDIT, PM_STATE_BUILD_TEAM_TASKS, PM_STATE_ACTIVATE_WORKERS, PM_STATE_REPORT_CHECK,
-    WORKER_STATE_STARTUP, WORKER_STATE_DECOMPOSE, WORKER_STATE_WORK, WORKER_STATE_TEST, WORKER_STATE_WAIT, WORKER_STATE_REPORT,
-    DEFAULT_STATE
+    ADMIN_STATE_WORK,
+    PM_STATE_STARTUP, PM_STATE_WORK, PM_STATE_MANAGE, PM_STATE_AUDIT, WORKER_STATE_STARTUP, WORKER_STATE_DECOMPOSE, WORKER_STATE_WORK, WORKER_STATE_TEST, WORKER_STATE_WAIT
 )
 # --- END Import status and state constants ---
 
@@ -39,7 +34,6 @@ if TYPE_CHECKING:
     from src.agents.manager import AgentManager
     from src.workflows.base import WorkflowResult # For type hinting workflow_result
 # Import the constant directly
-from src.agents.constants import BOOTSTRAP_AGENT_ID
 
 logger = logging.getLogger(__name__)
 
@@ -496,7 +490,6 @@ class Agent:
         complete_assistant_response = ""
         stream_had_error = False
         last_error_obj = None
-        yielded_chunks = False
         
         logger.info(f"Agent {self.agent_id} starting processing via {self.provider_name}. History length: {len(history_to_use)}. State: {self.state}")
         try:
@@ -599,7 +592,6 @@ class Agent:
                         if content: 
                             self.text_buffer += content
                             complete_assistant_response += content
-                            yielded_chunks = True
                             chunk_counter += 1
                             
                             runaway_msg = None
@@ -1008,16 +1000,7 @@ class Agent:
 
                     # We no longer remove the tool call XML from the content so the LLM remembers its actions.
                     # This prevents the LLM from being "blind" to the exact parameters it just generated.
-                    content_for_history = final_cleaned_response_for_tools_or_text
-                    # if valid_calls:
-                    #     # Sort spans in reverse order to avoid index shifting during removal
-                    #     sorted_spans = sorted([call[2] for call in valid_calls], reverse=True)
-                    #     
-                    #     for start, end in sorted_spans:
-                    #         # Remove the tool call XML from the content
-                    #         content_for_history = content_for_history[:start] + content_for_history[end:]
-
-                    content_for_history = content_for_history.strip()
+                    content_for_history = final_cleaned_response_for_tools_or_text.strip()
 
                     tool_requests_event = {
                         "type": "tool_requests",
@@ -1046,13 +1029,6 @@ class Agent:
                        self.state == PM_STATE_STARTUP and \
                        not state_change_to_yield:
 
-                        pm_kickoff_trigger_tag = "kickoff_plan"
-                        if hasattr(self.manager, 'workflow_manager') and self.manager.workflow_manager and \
-                           hasattr(self.manager.workflow_manager, '_workflow_triggers'):
-                            for trigger_key, wf_instance in self.manager.workflow_manager._workflow_triggers.items():
-                                if hasattr(wf_instance, 'name') and wf_instance.name == "pm_project_kickoff":
-                                    pm_kickoff_trigger_tag = getattr(wf_instance, 'trigger_tag_name', "kickoff_plan")
-                                    break
 
                         # If we reached here without returning, the JSON workflow trigger did not fire successfully.
                         logger.warning(

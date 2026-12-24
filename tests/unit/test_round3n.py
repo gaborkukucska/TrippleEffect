@@ -14,7 +14,6 @@ import logging
 import types
 from contextlib import contextmanager
 
-import pytest
 
 import src.agents  # noqa: F401 - resolves pre-existing circular import order
 

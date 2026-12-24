@@ -1,5 +1,4 @@
 # START OF FILE src/agents/state_manager.py
-import asyncio
 import logging
 from typing import Dict, List, Tuple, Optional, TYPE_CHECKING
 
@@ -192,15 +191,10 @@ class AgentStateManager:
         """Gets the team ID for a given agent ID."""
         return self.agent_to_team.get(agent_id)
 
-    def get_team_members(self, team_id: str) -> Optional[List[str]]:
-        """Gets the list of member agent IDs for a given team ID."""
-        return self.teams.get(team_id)
-
     # --- Get Agent Instances in a Team ---
     def get_agents_in_team(self, team_id: str) -> List['Agent']:
         """Gets the actual Agent instances belonging to a specific team."""
         # Need to import Agent within TYPE_CHECKING block or locally if not already done
-        from src.agents.core import Agent # Local import might be needed if TYPE_CHECKING fails
         agent_ids = self.teams.get(team_id, [])
         agents = [self._manager.agents.get(aid) for aid in agent_ids if aid in self._manager.agents]
         return [agent for agent in agents if agent is not None]

@@ -21,7 +21,6 @@ Add to requirements.txt: aiohttp, aiofiles
 """
 
 import asyncio
-import json
 import logging
 import os
 import urllib.parse

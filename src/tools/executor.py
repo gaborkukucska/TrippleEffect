@@ -6,14 +6,12 @@ import inspect
 import time
 import asyncio
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Type
-import xml.etree.ElementTree as ET
-import html
+from typing import Any, Dict, List, Optional, Tuple
 import logging
 
 from src.tools.base import BaseTool
 from src.tools.manage_team import ManageTeamTool
-from src.agents.constants import AGENT_TYPE_ADMIN, AGENT_TYPE_PM, AGENT_TYPE_WORKER, WORKER_STATE_DECOMPOSE, WORKER_STATE_REPORT, WORKER_STATE_WAIT, PM_STATE_BUILD_TEAM_TASKS
+from src.agents.constants import AGENT_TYPE_ADMIN, AGENT_TYPE_PM, AGENT_TYPE_WORKER, WORKER_STATE_REPORT
 from src.tools.project_management import ProjectManagementTool
 from src.api.websocket_manager import broadcast
 from src.tools.error_handler import tool_error_handler, ErrorType
@@ -287,7 +285,7 @@ class ToolExecutor:
 
         for filepath in tools_dir.glob("*.py"):
             module_name_local = filepath.stem
-            if module_name_local.startswith("_") or module_name_local == "base" or module_name_local == "tool_parser":
+            if module_name_local.startswith("_") or module_name_local == "base":
                 logger.debug(f"Skipping module: {module_name_local}")
                 continue
 
@@ -314,159 +312,6 @@ class ToolExecutor:
             except Exception as e: 
                 logger.error(f"Unexpected error processing module {module_name_full}: {e}", exc_info=True)
 
-
-    def register_tool(self, tool_instance: BaseTool):
-        if not isinstance(tool_instance, BaseTool):
-            logger.error(f"Error: Cannot register object of type {type(tool_instance)}. Must be subclass of BaseTool.")
-            return
-        if tool_instance.name in self.tools:
-            logger.warning(f"Tool name conflict during manual registration: '{tool_instance.name}' already registered. Overwriting.")
-        self.tools[tool_instance.name] = tool_instance
-        logger.info(f"Manually registered tool: {tool_instance.name}")
-
-    def get_formatted_tool_descriptions_xml(self) -> str:
-        if not self.tools:
-            return "<!-- No tools available -->"
-        root = ET.Element("tools")
-        root.text = "\nYou have access to the following tools. Use the specified XML format to call them. ONLY ONE tool call per response message, placed at the very end.\n"
-        sorted_tool_names = sorted(list(self.tools.keys()))
-        for tool_name in sorted_tool_names:
-            tool = self.tools[tool_name]
-            schema = tool.get_schema()
-            tool_element = ET.SubElement(root, "tool")
-            name_el = ET.SubElement(tool_element, "name")
-            name_el.text = schema['name']
-            desc_el = ET.SubElement(tool_element, "description")
-            desc_el.text = (schema.get('description') or "").strip()
-            if schema.get('summary') and schema['summary'] != schema['description']:
-                summary_el = ET.SubElement(tool_element, "summary")
-                summary_el.text = (schema.get('summary') or "").strip()
-            auth_el = ET.SubElement(tool_element, "auth_level")
-            auth_el.text = schema.get('auth_level', 'worker') 
-
-            params_el = ET.SubElement(tool_element, "parameters")
-            if schema['parameters']:
-                 sorted_params = sorted(schema['parameters'], key=lambda p: p['name'])
-                 for param_data in sorted_params:
-                     param_el = ET.SubElement(params_el, "parameter")
-                     param_name = ET.SubElement(param_el, "name")
-                     param_name.text = param_data['name']
-                     param_type = ET.SubElement(param_el, "type")
-                     param_type.text = param_data['type']
-                     param_req = ET.SubElement(param_el, "required")
-                     param_req.text = str(param_data.get('required', True)).lower()
-                     param_desc = ET.SubElement(param_el, "description")
-                     param_desc.text = (param_data.get('description') or "").strip()
-            else:
-                 params_el.text = "<!-- This tool takes no parameters -->"
-            
-            usage_example_str = "<!-- Example not available -->"
-            if hasattr(tool, 'get_detailed_usage') and callable(tool.get_detailed_usage):
-                try:
-                    detailed_usage = tool.get_detailed_usage()
-                    example_match = re.search(r"```json\s*(\{[\s\S]*?\})\s*```", detailed_usage, re.DOTALL)
-                    if example_match:
-                        usage_example_str = example_match.group(1)
-                    else: 
-                        usage_example_str = f"{{\n  \"action\": \"...\"\n}}"
-                except Exception as e_usage:
-                    logger.warning(f"Could not generate usage example for tool {schema['name']}: {e_usage}")
-            
-            usage_el = ET.SubElement(tool_element, "usage_example")
-            usage_el.text = f"<![CDATA[{usage_example_str}]]>"
-
-        instructions_el = ET.SubElement(root, "general_instructions")
-        instructions_el.text = (
-            "\nTool Call Format Guidance:\n"
-            "1. Enclose your SINGLE tool call in XML tags matching the tool name.\n"
-            "2. Place each parameter within its own correctly named tag inside the main tool tag.\n"
-            "3. Ensure the parameter value is between the opening and closing parameter tags.\n"
-            "4. Place the entire XML block at the **very end** of your response message.\n"
-            "5. Do not include any text after the closing tool tag."
-        )
-        try:
-             ET.indent(root, space="  ")
-             xml_string = ET.tostring(root, encoding='unicode', method='xml')
-        except Exception: 
-             xml_string = ET.tostring(root, encoding='unicode', method='xml')
-        final_description = xml_string
-        return final_description
-
-    def get_formatted_tool_descriptions_json(self) -> str:
-        if not self.tools:
-            return json.dumps({"tools": [], "error": "No tools available"}, indent=2)
-
-        tool_list = []
-        sorted_tool_names = sorted(list(self.tools.keys()))
-        for tool_name in sorted_tool_names:
-            tool = self.tools[tool_name]
-            schema = tool.get_schema()
-            tool_info = {
-                "name": schema['name'],
-                "description": (schema.get('description') or "").strip(),
-                "summary": (schema.get('summary') or schema.get('description') or "").strip(), 
-                "auth_level": schema.get('auth_level', 'worker'), 
-                "parameters": []
-            }
-            if schema['parameters']:
-                sorted_params = sorted(schema['parameters'], key=lambda p: p['name'])
-                for param_data in sorted_params:
-                    tool_info["parameters"].append({
-                        "name": param_data['name'],
-                        "type": param_data['type'],
-                        "required": param_data.get('required', True),
-                        "description": (param_data.get('description') or "").strip()
-                    })
-            tool_list.append(tool_info)
-
-        instructions = (
-            "Tool Call Format Guidance:\n"
-            "1. Enclose your SINGLE tool call in a ```json ... ``` code block.\n"
-            "2. The JSON object must have a 'tool_name' key and a 'parameters' key.\n"
-            "3. 'parameters' should be an object containing parameter names and values.\n"
-            "4. Place the entire JSON block at the **very end** of your response message.\n"
-            "5. Do not include any text after the closing ```."
-        )
-
-        final_json_structure = {
-            "available_tools": tool_list,
-            "general_instructions": instructions
-        }
-
-        try:
-            json_string = json.dumps(final_json_structure, indent=2, ensure_ascii=False)
-            return json_string
-        except Exception as e:
-            logger.error(f"Error formatting tool descriptions as JSON: {e}", exc_info=True)
-            return json.dumps({"tools": [], "error": f"Failed to format tools: {e}"}, indent=2)
-
-    def get_available_tools_list_str(self, agent_type: str, agent_state: Optional[str] = None) -> str:
-        if not self.tools:
-            return "No tools are currently available."
-
-        authorized_tools_summary = []
-        all_tool_names = sorted(list(self.tools.keys()))
-
-        for name in all_tool_names:
-            tool_instance = self.tools.get(name)
-            if not tool_instance: continue
-
-            # Apply state-based filtering to hide tools not allowed in certain states
-            # REMOVED: Agents should have full access to their authorized tools in any state.
-
-            tool_auth_level = getattr(tool_instance, 'auth_level', 'worker')
-            is_authorized = False
-            if agent_type == AGENT_TYPE_ADMIN: is_authorized = True
-            elif agent_type == AGENT_TYPE_PM: is_authorized = tool_auth_level in [AGENT_TYPE_PM, AGENT_TYPE_WORKER]
-            elif agent_type == AGENT_TYPE_WORKER: is_authorized = tool_auth_level == AGENT_TYPE_WORKER
-
-            if is_authorized:
-                summary = getattr(tool_instance, 'summary', None) or tool_instance.description or ""
-                authorized_tools_summary.append(f"- {name}: {summary.strip()}")
-        
-        if not authorized_tools_summary:
-            return f"No tools are accessible for your agent type ({agent_type}) in state ({agent_state})."
-        return f"Tools available to you (Agent Type: {agent_type}, State: {agent_state}):\n" + "\n".join(authorized_tools_summary)
 
     def _update_execution_stats(self, success: bool, retried: bool = False, fallback_used: bool = False):
         """Update internal execution statistics"""

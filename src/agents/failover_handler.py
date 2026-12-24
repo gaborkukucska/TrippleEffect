@@ -1,12 +1,11 @@
 # START OF FILE src/agents/failover_handler.py
 import asyncio
-from typing import Dict, Any, Optional, List, Tuple, Set, TYPE_CHECKING
+from typing import Dict, Any, Optional, List, Set, TYPE_CHECKING
 import logging
 import time
 import openai # Import openai exceptions
 import aiohttp # Import aiohttp exceptions for provider-level check
 from src.config.ollama_auth import ollama_auth_headers  # Round 5q
-import random # For selecting alternates if no performance data
 
 # --- NEW: Import status and error constants ---
 from src.agents.constants import (
@@ -21,11 +20,9 @@ from src.agents.constants import (
 from src.agents.core import Agent
 
 # Import necessary components from other modules
-from src.llm_providers.base import BaseLLMProvider
 from src.config.settings import settings, model_registry # Import settings and registry
 from src.agents.agent_lifecycle import PROVIDER_CLASS_MAP, _get_base_provider_type_for_class_lookup  # Round 3b: + the base type
 from src.agents.agent_utils import sort_models_by_size_performance_id # Import the new sorter
-from src.config.model_registry import ModelInfo # For type hinting
 from src.config.model_registry import base_provider_type as provider_base_type, is_local_provider_name  # Round 2m: 'ollama-local' is local
 
 # Type hint AgentManager
@@ -210,9 +207,6 @@ async def _select_alternate_models(
             if ":free" not in model_id.lower():
                 logger.debug(f"Skipping '{model_id}' for alternates: Does not match FREE tier for openrouter.")
                 tier_compatible = False
-        # Add other provider/tier specific checks if necessary for 'FREE' tier
-        # elif settings.MODEL_TIER == "FREE" and provider == "some_other_provider":
-        #     if "free_indicator" not in model_id.lower(): tier_compatible = False
         
         if tier_compatible:
             # Ensure 'provider' key is in model_data for the sorter
@@ -230,7 +224,6 @@ async def _select_alternate_models(
     # The sorter expects metrics format: {provider_name: {model_id: {"score": ...}}}
     # PerformanceTracker stores by "base_provider/model_id"
     # We need to prepare metrics for the sorter for the *specific provider instance*.
-    provider_metrics = {}
     base_provider_name = provider_base_type(provider) # Get base name like "ollama"
     
     provider_specific_metrics_for_sorter = {}
@@ -284,8 +277,6 @@ async def _try_switch_agent(
 ) -> bool:
     """Attempts to switch the agent to a new provider/model/key config."""
     agent_id = agent.agent_id
-    current_provider = agent.provider_name
-    current_model = agent.model
     # Use plain model name for UI message, but full provider/model for internal logs
     ui_status_model_name = target_model
     internal_log_target_name = f"{target_provider}/{target_model}"
@@ -383,10 +374,6 @@ async def _try_switch_agent(
         # Attempt to close the newly created provider instance if it exists
         if new_provider_instance:
             await manager._close_provider_safe(new_provider_instance)
-        # Restore old provider if possible (best effort) - This might be problematic if old one is truly broken
-        # agent.provider_name = current_provider
-        # agent.model = current_model
-        # agent.llm_provider = old_provider_instance
         # Consider just leaving the agent in error state or trying next failover immediately
         return False
 
@@ -864,7 +851,6 @@ async def handle_agent_model_failover(manager: 'AgentManager', agent_id: str, la
             # Get next *active* key for this provider, skipping already tried ones
             next_key_config = None
             potential_keys = settings.PROVIDER_API_KEYS.get(external_provider, [])
-            key_found = False
 
             if not potential_keys:
                  logger.warning(f"No API keys configured for provider '{external_provider}'. Cannot proceed.")

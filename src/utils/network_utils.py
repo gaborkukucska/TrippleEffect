@@ -1,9 +1,8 @@
 # START OF FILE src/utils/network_utils.py
 import asyncio
-import socket
 import ipaddress
 import logging
-from typing import List, Dict, Any, Optional, Set, Tuple
+from typing import List, Optional, Set
 
 try:
     import netifaces
@@ -20,31 +19,6 @@ except ImportError:
     NMAP_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
-
-async def _check_port(ip: str, port: int, timeout: float) -> Optional[str]:
-    """Attempts to open a connection to a specific IP and port. (Used by ModelRegistry for localhost check)"""
-    try:
-        # Use asyncio.open_connection with a timeout
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(ip, port),
-            timeout=timeout
-        )
-        writer.close()
-        await writer.wait_closed()
-        logger.debug(f"Successfully connected to {ip}:{port}")
-        return f"http://{ip}:{port}"
-    except asyncio.TimeoutError:
-        # This is expected for non-listening ports, debug level
-        logger.debug(f"Timeout connecting to {ip}:{port} within {timeout}s")
-        return None
-    except OSError as e:
-        # Other connection errors (e.g., connection refused, host unreachable)
-        logger.debug(f"OS Error connecting to {ip}:{port}: {e}")
-        return None
-    except Exception as e:
-        # Catch any other unexpected errors
-        logger.warning(f"Unexpected error checking port {ip}:{port}: {e}", exc_info=True)
-        return None
 
 def _get_local_network_cidr() -> Optional[str]:
     """Gets the CIDR notation for the primary local IPv4 network using netifaces."""

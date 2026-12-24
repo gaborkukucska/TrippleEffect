@@ -10,7 +10,6 @@ Round 5m: the run of 2026-11-19 17:23 - 17:46 (WiFi_Snake_Game, qwen3.5:4b; stuc
 """
 import asyncio
 import shutil
-from pathlib import Path
 
 import pytest
 

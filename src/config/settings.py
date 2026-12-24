@@ -4,7 +4,6 @@ from dotenv import load_dotenv
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 import logging
-import json
 import yaml # For loading governance principles
 import re # Import regex for key matching
 
@@ -241,7 +240,6 @@ class Settings:
         # --- Load Multiple API Keys ---
         self.PROVIDER_API_KEYS: Dict[str, List[str]] = {}
         provider_key_pattern = re.compile(r"^([A-Z_]+)_API_KEY(?:_(\d+))?$")
-        known_provider_env_prefixes = ["OPENAI", "OPENROUTER", "LITELLM", "ANTHROPIC", "GOOGLE", "DEEPSEEK", "VLLM"]
         logger.debug("Settings Init: Scanning environment variables for API keys...")
         for key, value in os.environ.items():
             match = provider_key_pattern.match(key)
@@ -536,9 +534,8 @@ class Settings:
         section = section if isinstance(section, dict) else {}
         for name, (key, default, kind) in DECISION_SETTING_SPECS.items():
             raw = os.getenv(name)
-            source = ".env"
             if raw is None or str(raw).strip() == "":
-                raw, source = section.get(key, default), "config.yaml" if key in section else "default"
+                raw = section.get(key, default)
             setattr(self, name, _decision_value(name, raw, default, kind))
         if self.DECISION_MODELS_ENABLED:
             logger.info(f"Decision models ON: '{self.DECISION_MODEL}' at {self.DECISION_MODEL_URL or '(the first Ollama server)'}"
@@ -701,12 +698,6 @@ class Settings:
                  if agent_conf_entry.get('agent_id') == agent_id:
                      return agent_conf_entry.get('config', {})
         return None
-
-    def get_formatted_allowed_models(self) -> str:
-        """ Delegates to ModelRegistry. Requires discover_models() to have been run. """
-        global model_registry # Ensure global is used
-        return model_registry.get_formatted_available_models()
-
 
 # --- Create Singleton Instances  ---
 settings = Settings()

@@ -19,7 +19,6 @@ let currentSession = null;
 // --- Getters ---
 export const getWebSocket = () => websocket;
 export const getIsConnected = () => isConnected;
-export const getCurrentView = () => currentView;
 export const getAttachedFile = () => attachedFile;
 export const getReconnectDelay = () => reconnectDelay;
 export const getKnownAgentStatuses = () => knownAgentStatuses; // Getter for the agent status cache

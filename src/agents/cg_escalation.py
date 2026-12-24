@@ -194,10 +194,6 @@ class CGEscalation:
         concern = self.held_concern(author_id)
         return concern if concern and concern.decider == USER else None
 
-    @property
-    def paused_for(self) -> Optional[str]:
-        return self._paused_for
-
     def is_system_paused(self) -> bool:
         return self._paused_for is not None or bool(self.pending_stuck())
 

@@ -4,7 +4,7 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional, List
 import copy
 import os # For remove/replace
 import tempfile # For atomic writes
@@ -132,7 +132,6 @@ class ProviderKeyManager:
         if expiry is None: return False
 
         if expiry <= time.time():
-            # logger.info(f"Found expired quarantine for '{quarantine_key}'. Removing.") # Moved logging to unquarantine func
             # This function is read-only check, actual removal done by _unquarantine_expired_keys_sync
             return False
         return True # Still valid and quarantined

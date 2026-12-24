@@ -1,27 +1,18 @@
 # START OF FILE src/agents/cycle_components/agent_health_monitor.py
 import logging
 import time
-import hashlib
 import re
-import asyncio
 import json
 from typing import Dict, List, Optional, Tuple, Any
-from difflib import SequenceMatcher
-from collections import deque, defaultdict
-from pathlib import Path
+from collections import deque
 
 from src.agents.constants import (
-    AGENT_STATUS_IDLE, AGENT_STATUS_ERROR, AGENT_STATUS_AWAITING_USER_REVIEW_CG,
-    AGENT_TYPE_ADMIN, AGENT_TYPE_PM, AGENT_TYPE_WORKER,
-    ADMIN_STATE_CONVERSATION, ADMIN_STATE_WORK, ADMIN_STATE_PLANNING,
-    PM_STATE_MANAGE, PM_STATE_BUILD_TEAM_TASKS, PM_STATE_ACTIVATE_WORKERS,
+    AGENT_STATUS_IDLE, AGENT_TYPE_ADMIN, AGENT_TYPE_PM, AGENT_TYPE_WORKER,
+    ADMIN_STATE_CONVERSATION, ADMIN_STATE_WORK, PM_STATE_MANAGE, PM_STATE_BUILD_TEAM_TASKS, PM_STATE_ACTIVATE_WORKERS,
     WORKER_STATE_WORK, WORKER_STATE_TEST, WORKER_STATE_WAIT, CONSTITUTIONAL_GUARDIAN_AGENT_ID
 )
 
-# Import for automatic contaminated history cleanup
 from src.config.settings import settings
-from src.core.database_manager import Interaction
-from sqlalchemy import select, delete
 
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
@@ -39,7 +30,6 @@ class AgentHealthRecord:
         self.consecutive_minimal_responses = 0
         self.consecutive_identical_responses = 0
         self.last_meaningful_action_time = time.time()
-        self.response_hashes = deque(maxlen=10)  # Store recent response hashes
         self.response_contents = deque(maxlen=5)  # Store actual content for analysis
         self.state_change_history = deque(maxlen=20)  # Track state changes
         self.cycle_count_in_current_state = 0
@@ -47,8 +37,6 @@ class AgentHealthRecord:
         self.problematic_patterns = []
         self.last_analysis_time = 0
         self.intervention_history = []
-        self.contaminated_messages_detected = 0
-        self.last_cleanup_time: float = 0.0
         self.tool_information_loop_detected: bool = False
         self.tool_information_loop_count: int = 0
         self.tool_execution_loop_detected: bool = False
@@ -108,8 +96,6 @@ class AgentHealthRecord:
             
         # Store response hash and content for pattern detection
         if content and content.strip():
-            content_hash = hashlib.md5(content.encode('utf-8')).hexdigest()[:8]
-            self.response_hashes.append((content_hash, current_time))
             self.response_contents.append((content.strip(), current_time))
             
         # Track state changes
@@ -148,19 +134,6 @@ class AgentHealthRecord:
         for prev_content, _ in list(self.response_contents)[-3:]:
             if content.strip() == prev_content:
                 return True
-        return False
-        
-    def detect_repetitive_patterns(self, threshold: float = 0.8) -> bool:
-        """Detect if agent is producing repetitive responses."""
-        if len(self.response_hashes) < 3:
-            return False
-            
-        recent_hashes = [h[0] for h in list(self.response_hashes)[-5:]]
-        
-        # Check for exact duplicates
-        if len(set(recent_hashes)) < len(recent_hashes) * 0.7:
-            return True
-            
         return False
         
     def is_stuck_in_state(self, max_cycles: int = 10) -> bool:
@@ -208,14 +181,12 @@ class ConstitutionalGuardianHealthMonitor:
         self._manager = manager
         self._health_records: Dict[str, AgentHealthRecord] = {}
         self._monitoring_active = True
-        self._last_global_check = time.time()
         
         # Default Configuration (Level 2: Moderate)
         self.empty_response_threshold = 2
         self.identical_response_threshold = 2
         self.minimal_response_threshold = 3
         self.stuck_state_threshold = 6
-        self.health_check_interval = 20
         self.stalled_after_success_threshold = 150
         self.tool_execution_loop_threshold = 3
         
@@ -241,22 +212,8 @@ class ConstitutionalGuardianHealthMonitor:
         else:
             logger.info("ConstitutionalGuardian: Using MODERATE (Level 2) default thresholds.")
         
-        # Contaminated history cleanup configuration
-        self.contaminated_cleanup_interval = 300  # Check every 5 minutes
-        self.last_contaminated_cleanup = time.time()
-        self.contaminated_patterns = [
-            # Failed tool_information calls with nested tool names
-            r'<tool_information><action>execute</action><tool_name>.*?</tool_name>.*?</tool_information>',
-            # Error messages about invalid action
-            r'Invalid or missing \'action\'\. Must be \'list_tools\' or \'get_info\'',
-            # Tool execution failed messages
-            r'Tool Execution Failed.*?Invalid or missing \'action\'',
-            # Specific failed call patterns from the logs
-            r'<tool_information><action>execute</action><tool_name>(file_system|github_tool)</tool_name><parameters>.*?</parameters></tool_information>',
-        ]
-        self.compiled_contaminated_patterns = [re.compile(pattern, re.DOTALL | re.IGNORECASE) for pattern in self.contaminated_patterns]
         
-        logger.info("ConstitutionalGuardianHealthMonitor initialized - enforcing strict empty/identical response blocking and automatic contaminated history cleanup")
+        logger.info("ConstitutionalGuardianHealthMonitor initialized - enforcing strict empty/identical response blocking")
         
     def record_agent_cycle(self, agent: 'Agent', content: str, has_action: bool, 
                           has_thought: bool, took_meaningful_action: bool, attempted_action: bool = False) -> None:
@@ -1323,289 +1280,6 @@ class ConstitutionalGuardianHealthMonitor:
         
         return reminders.get((agent.agent_type, workflow_state))
     
-    async def run_periodic_health_check(self) -> None:
-        """Run a Constitutional Guardian periodic health check on all active agents."""
-        
-        if not self._monitoring_active:
-            return
-            
-        current_time = time.time()
-        if current_time - self._last_global_check < self.health_check_interval:
-            return
-            
-        self._last_global_check = current_time
-        
-        try:
-            agents_checked = 0
-            interventions_performed = 0
-            
-            # Check all active agents
-            for agent_id, agent in self._manager.agents.items():
-                # Skip the Constitutional Guardian itself and error/review states
-                if agent_id == CONSTITUTIONAL_GUARDIAN_AGENT_ID:
-                    continue
-                    
-                if agent.status not in [AGENT_STATUS_ERROR, AGENT_STATUS_AWAITING_USER_REVIEW_CG]:
-                    needs_intervention, problem_desc, recovery_plan = await self.analyze_agent_health(agent)
-                    
-                    if needs_intervention and recovery_plan:
-                        success = await self.execute_recovery_plan(agent, recovery_plan)
-                        if success:
-                            interventions_performed += 1
-                            
-                    agents_checked += 1
-            
-            # Run contaminated history cleanup periodically
-            await self._run_automatic_contaminated_cleanup()
-                    
-            if interventions_performed > 0:
-                logger.error(f"ConstitutionalGuardian: Periodic check complete - {agents_checked} agents checked, {interventions_performed} CRITICAL interventions performed")
-            elif agents_checked > 0:
-                logger.debug(f"ConstitutionalGuardian: Periodic check complete - {agents_checked} agents healthy")
-                
-        except Exception as e:
-            logger.error(f"ConstitutionalGuardian: Error during periodic health check: {e}", exc_info=True)
-            
-    def get_agent_health_report(self, agent_id: str) -> Optional[Dict]:
-        """Get a comprehensive health report for a specific agent."""
-        
-        if agent_id not in self._health_records:
-            return None
-            
-        record = self._health_records[agent_id]
-        
-        return {
-            "agent_id": agent_id,
-            "health_score": record.get_health_score(),
-            "consecutive_empty_responses": record.consecutive_empty_responses,
-            "consecutive_identical_responses": record.consecutive_identical_responses,
-            "consecutive_minimal_responses": record.consecutive_minimal_responses,
-            "time_since_meaningful_action": record.time_since_meaningful_action(),
-            "cycles_in_current_state": record.cycle_count_in_current_state,
-            "total_reactivations": record.total_reactivations,
-            "is_stuck_in_state": record.is_stuck_in_state(),
-            "has_repetitive_patterns": record.detect_repetitive_patterns(),
-            "intervention_count": len(record.intervention_history),
-            "last_intervention": record.intervention_history[-1] if record.intervention_history else None
-        }
-        
-    def reset_agent_health_record(self, agent_id: str) -> None:
-        """Reset the health record for an agent (e.g., after successful intervention)."""
-        
-        if agent_id in self._health_records:
-            del self._health_records[agent_id]
-            logger.info(f"ConstitutionalGuardian: Reset health record for agent '{agent_id}'")
-
-    async def _run_automatic_contaminated_cleanup(self) -> None:
-        """Run automatic contaminated history cleanup as part of health monitoring."""
-        
-        current_time = time.time()
-        if current_time - self.last_contaminated_cleanup < self.contaminated_cleanup_interval:
-            return
-            
-        self.last_contaminated_cleanup = current_time
-        
-        try:
-            cleanup_stats = {
-                'agents_cleaned': 0,
-                'messages_removed': 0,
-                'database_interactions_removed': 0
-            }
-            
-            # Clean message histories from active agents
-            for agent_id, agent in self._manager.agents.items():
-                if agent_id == CONSTITUTIONAL_GUARDIAN_AGENT_ID:
-                    continue
-                    
-                removed_count = await self._clean_agent_message_history(agent)
-                if removed_count > 0:
-                    cleanup_stats['agents_cleaned'] += 1
-                    cleanup_stats['messages_removed'] += removed_count
-                    
-                    # Update health record
-                    if agent_id in self._health_records:
-                        self._health_records[agent_id].contaminated_messages_detected += removed_count
-                        self._health_records[agent_id].last_cleanup_time = current_time
-            
-            # Clean database interactions
-            database_removed = await self._clean_contaminated_database_interactions()
-            cleanup_stats['database_interactions_removed'] = database_removed
-            
-            # Log cleanup results
-            if cleanup_stats['messages_removed'] > 0 or cleanup_stats['database_interactions_removed'] > 0:
-                logger.info(f"ConstitutionalGuardian: Automatic cleanup completed - "
-                           f"{cleanup_stats['agents_cleaned']} agents cleaned, "
-                           f"{cleanup_stats['messages_removed']} messages removed, "
-                           f"{cleanup_stats['database_interactions_removed']} database interactions removed")
-                
-                # Notify UI about cleanup
-                await self._manager.send_to_ui({
-                    "type": "automatic_contaminated_cleanup",
-                    "stats": cleanup_stats,
-                    "timestamp": current_time
-                })
-            else:
-                logger.debug("ConstitutionalGuardian: Automatic cleanup check - no contaminated history found")
-                
-        except Exception as e:
-            logger.error(f"ConstitutionalGuardian: Error during automatic contaminated cleanup: {e}", exc_info=True)
-
-    async def _clean_agent_message_history(self, agent: 'Agent') -> int:
-        """Clean contaminated messages from a single agent's history."""
-        
-        if not agent.message_history:
-            return 0
-            
-        original_length = len(agent.message_history)
-        cleaned_history = []
-        removed_count = 0
-        
-        for message in agent.message_history:
-            if self._is_contaminated_message(message):
-                removed_count += 1
-                logger.debug(f"ConstitutionalGuardian: Removing contaminated message from {agent.agent_id}: {str(message)[:100]}...")
-            else:
-                cleaned_history.append(message)
-        
-        if removed_count > 0:
-            agent.message_history = cleaned_history
-            logger.info(f"ConstitutionalGuardian: Cleaned {removed_count} contaminated messages from agent {agent.agent_id}")
-            
-        return removed_count
-
-    def _is_contaminated_message(self, message: Dict[str, Any]) -> bool:
-        """Check if a message contains contaminated content."""
-        
-        # Never treat tool results as contaminated, as their content can be unpredictable
-        if message.get("role") == "tool":
-            return False
-
-        if not isinstance(message, dict) or 'content' not in message:
-            return False
-            
-        content = str(message.get('content', ''))
-        
-        # Check for contaminated patterns
-        for pattern in self.compiled_contaminated_patterns:
-            if pattern.search(content):
-                return True
-                
-        # Check for specific tool execution failure sequences
-        if ('tool_information' in content and 
-            'action' in content and 
-            'execute' in content and 
-            'Invalid or missing' in content):
-            return True
-            
-        return False
-
-    async def _clean_contaminated_database_interactions(self) -> int:
-        """Clean contaminated interactions from the database."""
-        
-        try:
-            if not hasattr(self._manager, 'db_manager') or not self._manager.db_manager:
-                return 0
-                
-            async with self._manager.db_manager.get_session() as session:
-                # Get current session interactions if available
-                current_session_id = getattr(self._manager, 'current_session_db_id', None)
-                
-                # Build query to find contaminated interactions
-                stmt = select(Interaction)
-                if current_session_id:
-                    stmt = stmt.where(Interaction.session_id == current_session_id)
-                
-                result = await session.execute(stmt)
-                interactions = result.scalars().all()
-                
-                # Find contaminated interactions
-                contaminated_ids = []
-                
-                for interaction in interactions:
-                    # Check content for contaminated patterns
-                    content = interaction.content or ""
-                    tool_calls = interaction.tool_calls_json or []
-                    tool_results = interaction.tool_results_json or []
-                    
-                    # Convert to strings for pattern matching
-                    full_content = f"{content} {json.dumps(tool_calls)} {json.dumps(tool_results)}"
-                    
-                    # Check for contaminated patterns
-                    is_contaminated = False
-                    for pattern in self.compiled_contaminated_patterns:
-                        if pattern.search(full_content):
-                            is_contaminated = True
-                            break
-                    
-                    # Additional specific checks
-                    if not is_contaminated:
-                        if ('Invalid or missing' in full_content and 
-                            'action' in full_content and 
-                            'list_tools' in full_content):
-                            is_contaminated = True
-                    
-                    if is_contaminated:
-                        contaminated_ids.append(interaction.id)
-                
-                # Delete contaminated interactions
-                if contaminated_ids:
-                    delete_stmt = delete(Interaction).where(Interaction.id.in_(contaminated_ids))
-                    await session.execute(delete_stmt)
-                    removed_count = len(contaminated_ids)
-                    logger.info(f"ConstitutionalGuardian: Automatically removed {removed_count} contaminated database interactions")
-                    return removed_count
-                
-                return 0
-                
-        except Exception as e:
-            logger.error(f"ConstitutionalGuardian: Error cleaning contaminated database interactions: {e}", exc_info=True)
-            return 0
-
-    async def force_contaminated_cleanup(self) -> Dict[str, int]:
-        """Force immediate contaminated history cleanup (can be called externally)."""
-        
-        logger.info("ConstitutionalGuardian: Starting forced contaminated history cleanup...")
-        
-        cleanup_stats = {
-            'agents_cleaned': 0,
-            'messages_removed': 0,
-            'database_interactions_removed': 0
-        }
-        
-        try:
-            # Clean message histories from all agents
-            for agent_id, agent in self._manager.agents.items():
-                if agent_id == CONSTITUTIONAL_GUARDIAN_AGENT_ID:
-                    continue
-                    
-                removed_count = await self._clean_agent_message_history(agent)
-                if removed_count > 0:
-                    cleanup_stats['agents_cleaned'] += 1
-                    cleanup_stats['messages_removed'] += removed_count
-                    
-                    # Update health record
-                    if agent_id in self._health_records:
-                        self._health_records[agent_id].contaminated_messages_detected += removed_count
-                        self._health_records[agent_id].last_cleanup_time = time.time()
-            
-            # Clean database interactions
-            database_removed = await self._clean_contaminated_database_interactions()
-            cleanup_stats['database_interactions_removed'] = database_removed
-            
-            logger.info(f"ConstitutionalGuardian: Forced cleanup completed - "
-                       f"{cleanup_stats['agents_cleaned']} agents cleaned, "
-                       f"{cleanup_stats['messages_removed']} messages removed, "
-                       f"{cleanup_stats['database_interactions_removed']} database interactions removed")
-            
-            # Reset cleanup timer
-            self.last_contaminated_cleanup = time.time()
-            
-            return cleanup_stats
-            
-        except Exception as e:
-            logger.error(f"ConstitutionalGuardian: Error during forced contaminated cleanup: {e}", exc_info=True)
-            return cleanup_stats
-
     async def evaluate_duplicate_tool_call(self, agent: 'Agent', tool_name: str, tool_args: Dict[str, Any], duplicate_count: int) -> Tuple[str, str]:
         """
         Evaluate a duplicate tool call to determine if it's an infinite loop or a deliberate repeated action.

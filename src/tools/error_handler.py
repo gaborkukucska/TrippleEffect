@@ -2,7 +2,7 @@
 import json
 import logging
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 from difflib import get_close_matches
 from enum import Enum
 
@@ -36,7 +36,6 @@ class ToolErrorHandler:
     
     def __init__(self):
         self.error_patterns = {}  # Track common error patterns
-        self.success_patterns = {}  # Track successful corrections
         
         # Common action corrections across tools
         self.global_action_corrections = {
@@ -308,14 +307,6 @@ class ToolErrorHandler:
         self.error_patterns[error_pattern]["count"] += 1
         self.error_patterns[error_pattern]["agents"].add(agent_id)
         
-    def record_success_pattern(self, success_pattern: str, agent_id: str):
-        """Record successful corrections for learning"""
-        if success_pattern not in self.success_patterns:
-            self.success_patterns[success_pattern] = {"count": 0, "agents": set()}
-            
-        self.success_patterns[success_pattern]["count"] += 1
-        self.success_patterns[success_pattern]["agents"].add(agent_id)
-    
     def format_error_for_agent(self, error_response: Dict[str, Any]) -> str:
         """Format error response for agent consumption"""
         

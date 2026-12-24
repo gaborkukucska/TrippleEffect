@@ -13,7 +13,6 @@ Round 6d (runs of 2026-12-02 11:47-12:08 on Round 6b and 12:44-12:58 on Round 6c
   call got no further turn, and the user's own first message would have ended the same way.
 """
 import asyncio
-import types
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 

@@ -10,7 +10,6 @@ import re
 from src.tools.base import BaseTool, ToolParameter
 from src.config.settings import settings
 from src.tools.source_check import ReplacedText  # Round 4m
-from diff_match_patch import diff_match_patch
 
 logger = logging.getLogger(__name__)
 
@@ -1285,7 +1284,7 @@ class CodeEditorTool(BaseTool):
                         fixed_str = re.sub(r',\s*([}\]])', r'\1', fixed_str)
 
                         chunks = json.loads(fixed_str)
-                    except Exception as e2:
+                    except Exception:
                         try:
                             # AST fallback for single-quote JSON
                             parsed = _literal_eval_chunks(chunks.strip())  # Round 2c: also JSON null/true/false
@@ -1367,22 +1366,19 @@ class CodeEditorTool(BaseTool):
 
         # --- Base path logic identical to file_system ---
         base_path: Optional[Path] = None
-        scope_description = ""
         if scope == "private":
-            base_path = agent_sandbox_path; scope_description = f"agent {agent_id}'s private sandbox"
+            base_path = agent_sandbox_path
             if not base_path.is_dir(): return {"status": "error", "message": f"Sandbox does not exist: {base_path}"}
         elif scope == "shared":
             if not project_name or not session_name: return {"status": "error", "message": "Missing project/session context."}
             safe_project_name = project_name.replace(" ", "_").strip()
             base_path = settings.PROJECTS_BASE_DIR / safe_project_name / session_name / "shared_workspace"
-            scope_description = f"shared workspace"
             if not base_path.is_dir():
                 try: 
                     await asyncio.to_thread(base_path.mkdir, parents=True, exist_ok=True)
                 except Exception as e: return {"status": "error", "message": f"Could not create shared workspace: {e}"}
         elif scope == "projects":
             base_path = settings.PROJECTS_BASE_DIR
-            scope_description = "main projects directory"
             if not base_path.is_dir(): return {"status": "error", "message": "Projects dir does not exist."}
         else:
             return {"status": "error", "message": "Invalid scope. Use 'private', 'shared', or 'projects'."}

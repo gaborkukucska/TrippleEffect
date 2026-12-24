@@ -21,7 +21,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 XML_ERROR = "[Ollama Error]: XML syntax error on line 37: element <parameter> closed by </function>"

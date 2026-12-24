@@ -2,7 +2,6 @@
 from abc import ABC, abstractmethod
 from typing import Dict, Any, Optional, List, Tuple, TYPE_CHECKING
 from pydantic import BaseModel, Field, ConfigDict
-from typing import Any  # Replaces ET for data_input type hints
 
 if TYPE_CHECKING:
     from src.agents.core import Agent
