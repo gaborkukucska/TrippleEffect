@@ -437,8 +437,10 @@ def test_what_is_not_blocked(tmp_path):
     assert _fs(tmp_path, action="write", filename="notes.txt", content="default: {")["status"] == "success"
     assert blocking_issue("  \n", "a.json") is None and blocking_issue('{"a": 1}', "a.json") is None
     assert edit_rejection("a.json", '{"a": 1,}', '{"a": 2,}') is None        # was already broken: never blocked
-    assert edit_rejection("a.json", '{"a": 1}', '{"a": 2,}').startswith(
-        "Edit rejected: the result would not be valid JSON (Illegal trailing comma before end of object at line 1).")
+    refused = edit_rejection("a.json", '{"a": 1}', '{"a": 2,}')
+    assert refused.startswith("Edit rejected: the result would not be valid JSON (") and " at line 1)." in refused
+    # Round 6i: Python's own words, up to 3.12 / since 3.13
+    assert "Expecting property name" in refused or "Illegal trailing comma before end of object" in refused
 
 
 def test_the_tool_help_describes_the_new_checks():

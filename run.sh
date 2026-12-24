@@ -24,6 +24,12 @@ if [ $? -ne 0 ]; then
 fi
 echo "Virtual environment activated."
 
+# --- Round 6i: config.yaml (the bootstrap agents) is not in the repository; without it no agent starts ---
+if [ ! -f "config.yaml" ] && [ -f "config.yaml.example" ]; then
+    cp "config.yaml.example" "config.yaml"
+    echo "NOTE: config.yaml was missing; created it from config.yaml.example (the agents' models are set there)."
+fi
+
 # --- Round 5r: keep the computer awake while the framework runs ---
 # 2026-11-28 the laptop slept twice during one run (15:47-16:09 and 20:19-22:00): the agents were frozen for 2 h 6 min.
 # Where systemd-inhibit is allowed without a password, the framework runs under it; the lock ends with the program.

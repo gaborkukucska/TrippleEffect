@@ -4,7 +4,6 @@ import json
 import asyncio
 import logging 
 import time
-import httpx
 from typing import List, Dict, Any, Optional, AsyncGenerator
 
 from .base import BaseLLMProvider, MessageDict, ToolDict, ToolResultDict
@@ -62,7 +61,8 @@ class OpenAIProvider(BaseLLMProvider):
     def __init__(self, api_key: Optional[str] = None, base_url: Optional[str] = None, **kwargs):
         # Configure generous timeout defaults (e.g. 20 mins) for local models that queue heavily
         if "timeout" not in kwargs:
-            kwargs["timeout"] = httpx.Timeout(1200.0, connect=15.0)
+            # Round 6i: openai's own name for its Timeout class - httpx's before openai 3, httpx2's since (it refuses the other)
+            kwargs["timeout"] = openai.Timeout(1200.0, connect=15.0)
 
         # Filter kwargs for AsyncOpenAI constructor
         valid_client_kwargs = {k: v for k, v in kwargs.items() if k in OPENAI_CLIENT_VALID_INIT_KWARGS}

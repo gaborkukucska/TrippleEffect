@@ -1,13 +1,25 @@
 <!-- # START OF FILE helperfiles/CURRENT_ISSUES.md -->
 # TrippleEffect - Current Issues
 
-**Last Updated:** 2026-12-03 (v2.53, after Round 6h; Rounds 3u-4o: see their commit messages and tests)
+**Last Updated:** 2026-12-24 (v2.53, after Round 6i; Rounds 3u-4o: see their commit messages and tests)
 **Based on runs:** Temp_Converter_CLI, Browser_Snake_Game and several WiFi snake games, 2026-10-18 to 2026-10-26, `qwen3.5:4b` / `qwen3.5:9b` on local and remote Ollama
 **Previous audit:** `app_20260430_161149_974450.log` (long-duration stability audit)
 
 ---
 
 ## Active Issues (October 2026)
+
+### +69. Task data ignores PROJECTS_BASE_DIR
+- **Severity:** Low (P3)
+- **Description:** found 2026-12-24 while isolating the tests. `project_management.py` keeps a session's `task_data` in `<framework>/projects/...` whatever `PROJECTS_BASE_DIR` says, while every other part of the framework uses that setting. With the default nothing is wrong; with an own folder the tasks and the workspace of one session are in two places.
+- **Still open:** using the setting there would leave the tasks of existing sessions behind for whoever has set it; the change needs a fallback to the old place.
+- **Files:** `src/tools/project_management.py` (`_get_taskwarrior_instance`, the task aliases)
+
+### +68. A new installation had no agents, and its OpenAI / vLLM providers did not start
+- **Severity:** High (P1) for new installations; an existing one was not affected
+- **Description:** found by the code review of 2026-12-21 and on a clean checkout. `config.yaml` was removed from the repository on 2026-12-01 and nothing created it. A new `pip install` resolved `openai` to 3.x, which refused the provider's `httpx.Timeout`.
+- **Status (Round 6i):** `setup.sh` / `run.sh` copy `config.yaml.example` when the file is missing; the provider uses `openai.Timeout`; the suite runs on a clean checkout in CI.
+- **Files:** `setup.sh`, `run.sh`, `src/llm_providers/openai_provider.py`, `tests/conftest.py`, `.github/workflows/tests.yml`, `tests/unit/test_round6i.py`
 
 ### +67. The Admin AI asked about a stuck task in plain text; nothing paused
 - **Severity:** Medium (P2)

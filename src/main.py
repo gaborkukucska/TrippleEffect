@@ -26,8 +26,9 @@ load_dotenv(dotenv_path=dotenv_path, override=True)
 print(f"Attempted to load .env file from: {dotenv_path} (Override=True)") # Keep print for immediate feedback
 
 # --- Configure Logging ---
-LOG_DIR = BASE_DIR / "logs"
-LOG_DIR.mkdir(exist_ok=True)
+# Round 6i: TE_LOG_DIR (set by tests/conftest.py) keeps the test suite's log out of the real runs' logs/ folder
+LOG_DIR = Path(os.getenv("TE_LOG_DIR") or BASE_DIR / "logs")
+LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 timestamp = time.strftime("%Y%m%d_%H%M%S")
 LOG_FILE = LOG_DIR / f"app_{timestamp}_{os.getpid()}.log"

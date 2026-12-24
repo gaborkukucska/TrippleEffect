@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-LOGS_DIRECTORY = BASE_DIR / "logs"
+LOGS_DIRECTORY = Path(os.getenv("TE_LOG_DIR") or BASE_DIR / "logs")  # Round 6i: the same folder as src/main.py
 
 SYSTEM_HELP_ACTIONS = ("get_time", "search_logs", "list_sessions", "open_session", "ask_user_about_stuck_task")
 

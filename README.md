@@ -143,7 +143,7 @@ Ready to dive in? Here's how to get your agents up and running quickly:
     ```
 
 3. **Configure Environment:**
-    Edit the created `.env` file with your API keys (OpenAI, OpenRouter, GitHub PAT, local Ollama/vLLM endpoints, etc.). Set `MODEL_TIER` to `LOCAL`, `FREE`, or `ALL`.
+    Edit the created `.env` file with your API keys (OpenAI, OpenRouter, GitHub PAT, local Ollama/vLLM endpoints, etc.). Set `MODEL_TIER` to `LOCAL`, `FREE`, or `ALL`. The models of the bootstrap agents (Admin AI, Guardian, Project Manager) are set in `config.yaml`, which the setup copies from `config.yaml.example`.
 
 4. **Run:**
     *(This activates the environment and starts the application using FastAPI)*
@@ -162,10 +162,11 @@ Ready to dive in? Here's how to get your agents up and running quickly:
     Open your browser to `http://localhost:8000` 🎉
 
 6. **Run the tests (optional):**
-    The whole suite runs offline in a few seconds and must pass with no failures and no warnings:
+    The whole suite (about 2300 tests) runs offline in about 5 minutes and must pass with no failures. It uses neither your `config.yaml` nor your projects, and writes nothing into the repository. Without Taskwarrior and Node.js the tests that need them are skipped:
 
     ```bash
-    .venv/bin/python -m pytest -q tests          # add -W error to turn any new warning into a failure
+    .venv/bin/pip install -r requirements-dev.txt
+    .venv/bin/python -m pytest -q tests          # -n 4 runs four at a time (run a failed timing test again without it)
     ```
 
 ---
@@ -250,7 +251,8 @@ To keep this README clean and exciting, we've moved all the heavy lifting and de
 ## 🚀 Development Status
 
 * **Current Version:** 2.53
-* **Latest (Round 6h, December 2026):** when the Admin AI wants you to decide about a stuck task, you get the decision card and the system pauses - at once. Before, the Admin AI (told "... or ask the user" at the ladder's second step) asked in a chat reply: plain text, nothing paused, and the card came only at the third step (6 strikes, 10 minutes later). It now hands the task to you with `system_help` `ask_user_about_stuck_task`, and is told not to ask in a text reply; the ladder then counts it as your step, so you are not asked twice.
+* **Latest (Round 6i, December 2026):** a fresh installation works again. A new install got version 3 of the `openai` package, which refused the timeout object the framework passed: the OpenAI and vLLM providers failed at their start. And `config.yaml` (the bootstrap agents) had left the repository without anything creating it, so a new installation had no agents at all: `setup.sh` and `run.sh` now copy `config.yaml.example` when the file is missing (yours is never touched). The test suite no longer needs your `config.yaml`, writes nothing into the repository, and runs on GitHub for every push (Python 3.11, 3.13 and 3.14, with Taskwarrior and Node.js).
+* **Round 6h:** when the Admin AI wants you to decide about a stuck task, you get the decision card and the system pauses - at once. Before, the Admin AI (told "... or ask the user" at the ladder's second step) asked in a chat reply: plain text, nothing paused, and the card came only at the third step (6 strikes, 10 minutes later). It now hands the task to you with `system_help` `ask_user_about_stuck_task`, and is told not to ask in a text reply; the ladder then counts it as your step, so you are not asked twice.
 * **Round 6g:** a test that keeps failing is now named even while other tests get fixed around it. In the WiFi_Snake_Game run, `test_check_collisions_wall` was itself wrong (it asserts a wall collision "at x=0" without moving the player back to x=0); W2 rewrote `check_collisions()` in the server for 45 minutes and re-sent the same edit 14 times. The framework's "the TEST may be what is wrong" note never came, because it only counted runs whose whole set of failing tests stayed the same and in which a file changed. Now each failing test is followed on its own: after 4 runs over 20 minutes with files changed in between, it is named with that advice - in that run at 20:46, 40 minutes before the run ended.
 * **Round 6f:** when a worker's task stays stuck after its PM and the Admin AI were told, you now get a decision card like the Constitutional Guardian's - **Tell the Admin AI** (with what should happen to the task), **Keep going**, or **Stop the worker** - and the whole system pauses until you answer; typing a message in the chat also answers it (it goes to the Admin AI with the stuck task's facts). Before, the "[Needs your decision]" notice was plain text and every agent went on. The run check also explains a Flask 404 that cost three workers half an hour: `send_from_directory('public', ...)` in `server/server.py` looks in `server/public/`, because Flask takes a relative folder from the app module's folder, not from where the program is started.
 * **Round 6e:** a page whose script imports a file the server does not send is no longer passed as working. In the Laptop_Snake_Multiplayer run, `public/client.js` imported `/src/snake.js`, which the server (sending only `public/`) answered with 404 - the module never ran and "Start Game" did nothing, while every run check passed. The run check now follows a page script's `import`s (resolved against the script's address) and checks the page's files also when the project's server is already running. The project plan card you are shown now counts as the Admin AI's answer, so it no longer gets an extra turn to "answer" (it had started writing the game itself) and you no longer get a false "did not answer" notice.

@@ -209,6 +209,12 @@ else
     echo "$ENV_FILE file already exists."
 fi
 
+# Round 6i: config.yaml (the bootstrap agents) is not in the repository; without it no agent starts
+if [ ! -f "config.yaml" ] && [ -f "config.yaml.example" ]; then
+    cp "config.yaml.example" "config.yaml"
+    echo "config.yaml file created from config.yaml.example (the agents' models are set there)."
+fi
+
 echo ""
 echo "--- API Key Configuration ---"
 echo "This script will guide you through setting API keys in your $ENV_FILE."
